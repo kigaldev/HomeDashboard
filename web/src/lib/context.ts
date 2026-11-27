@@ -1,7 +1,7 @@
 import "server-only";
 import { addDays, ageLabel, isoDate, longDate, timeOf } from "./dates";
 import {
-  getEventsBetween, getHealthUpcoming, getMembers, getOpenTasks, getPantry, getSchoolMenu,
+  getEventsBetween, getHealthUpcoming, getMembers, getOpenTasks, getSchoolMenu,
   getSchoolRun, getShopping, getStores, getEnergyContracts, type Member,
 } from "./repo";
 import { getWeather, kidsOutfit, weatherLabel } from "./weather";
@@ -10,9 +10,9 @@ import { getEnergyRecommendations } from "./energy";
 
 /** Fotografía de un día: la usan el briefing, el chat IA y el bot. */
 export async function daySnapshot(date: string) {
-  const [members, events, run, schoolMenu, tasks, health, weather, dinners, shopping, pantry, stores, energyContracts] = await Promise.all([
+  const [members, events, run, schoolMenu, tasks, health, weather, dinners, shopping, stores, energyContracts] = await Promise.all([
     getMembers(), getEventsBetween(date, addDays(date, 1)), getSchoolRun(date), getSchoolMenu(date),
-    getOpenTasks(), getHealthUpcoming(14), getWeather(), ensureDinnerPlans(date), getShopping(), getPantry(), getStores(),
+    getOpenTasks(), getHealthUpcoming(14), getWeather(), ensureDinnerPlans(date), getShopping(), getStores(),
     getEnergyContracts(),
   ]);
   const byId = new Map(members.map((m) => [m.id, m]));
@@ -26,7 +26,7 @@ export async function daySnapshot(date: string) {
   const energyRecs = getEnergyRecommendations(energyContracts, day);
 
   return {
-    date, members, byId, name, events, run, lunch, dinnerRec, tasksDue, health, day, dinners, shopping, pantry, stores, birthdays,
+    date, members, byId, name, events, run, lunch, dinnerRec, tasksDue, health, day, dinners, shopping, stores, birthdays,
     energyContracts, energyRecs,
   };
 }
@@ -77,11 +77,6 @@ export function snapshotText(s: Snapshot): string {
   );
   L.push("Cenas propuestas: " + s.dinners.map((d) => `${d.option === "mambo" ? "Mambo" : "Estándar"}: ${d.title}`).join(" | "));
   L.push("Lista de la compra: " + (s.shopping.filter((i) => !i.checked).map((i) => i.name).join(", ") || "vacía"));
-  const availableStock = s.pantry
-    .filter((p) => p.status === "ok" && (p.quantity_level === undefined || p.quantity_level > 20))
-    .map((p) => p.name);
-  L.push("Despensa disponible (usar para cenas): " + (availableStock.join(", ") || "básicos generales"));
-  L.push("Despensa agotada/baja (no usar): " + (s.pantry.filter((p) => p.status !== "ok" || (p.quantity_level !== undefined && p.quantity_level <= 20)).map((p) => p.name).join(", ") || "nada"));
   if (s.birthdays.length) L.push("Cumpleaños hoy: " + s.birthdays.map((m) => m.name).join(", "));
   return L.join("\n");
 }

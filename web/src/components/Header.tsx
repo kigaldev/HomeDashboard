@@ -20,7 +20,6 @@ export function Header({
   activeTabIndex = 0,
   onSelectTab,
   onTriggerScreensaver,
-  lowStockCount = 0,
   pendingTasksCount = 0,
 }: {
   members: Member[];
@@ -35,7 +34,6 @@ export function Header({
   activeTabIndex?: number;
   onSelectTab?: (idx: number) => void;
   onTriggerScreensaver?: () => void;
-  lowStockCount?: number;
   pendingTasksCount?: number;
 }) {
   const currentWeather = weather?.current;
@@ -102,7 +100,6 @@ export function Header({
               activeIndex={activeTabIndex}
               onSelectIndex={onSelectTab}
               onTriggerScreensaver={onTriggerScreensaver}
-              lowStockCount={lowStockCount}
               pendingTasksCount={pendingTasksCount}
             />
           )}

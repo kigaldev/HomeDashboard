@@ -13,14 +13,12 @@ export function HamburgerMenu({
   activeIndex,
   onSelectIndex,
   onTriggerScreensaver,
-  lowStockCount = 0,
   pendingTasksCount = 0,
 }: {
   items: readonly NavItem[];
   activeIndex: number;
   onSelectIndex: (idx: number) => void;
   onTriggerScreensaver?: () => void;
-  lowStockCount?: number;
   pendingTasksCount?: number;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -123,14 +121,14 @@ export function HamburgerMenu({
         </span>
 
         {/* Badges si hay alertas pendientes */}
-        {(lowStockCount > 0 || pendingTasksCount > 0) && (
+        {pendingTasksCount > 0 && (
           <span
             style={{
               width: "8px",
               height: "8px",
               borderRadius: "50%",
-              background: lowStockCount > 0 ? "var(--apple-orange)" : "var(--apple-blue)",
-              boxShadow: `0 0 6px ${lowStockCount > 0 ? "var(--apple-orange)" : "var(--apple-blue)"}`,
+              background: "var(--apple-blue)",
+              boxShadow: "0 0 6px var(--apple-blue)",
             }}
           />
         )}
@@ -206,20 +204,6 @@ export function HamburgerMenu({
                 </div>
 
                 <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                  {item.id === "compra" && lowStockCount > 0 && (
-                    <span
-                      style={{
-                        fontSize: "0.65rem",
-                        fontWeight: 700,
-                        padding: "0.1rem 0.4rem",
-                        borderRadius: "var(--radius-full)",
-                        background: "var(--apple-orange)",
-                        color: "#fff",
-                      }}
-                    >
-                      {lowStockCount}
-                    </span>
-                  )}
                   {item.id === "familia" && pendingTasksCount > 0 && (
                     <span
                       style={{

@@ -58,7 +58,7 @@ export function ReceiptsModule({
         }
         setScanFeedback(
           parsed.reconciliation?.summaryMessage ||
-            `✅ Ticket de ${parsed.storeName} (${parsed.totalAmount.toFixed(2)} €) procesado con éxito. Se han añadido ${parsed.items.length} productos y actualizado la despensa.`
+            `✅ Ticket de ${parsed.storeName} (${parsed.totalAmount.toFixed(2)} €) procesado con éxito. Se han registrado ${parsed.items.length} productos.`
         );
         setRawInput("");
         setShowScanner(false);
@@ -175,7 +175,7 @@ TOTAL 16.50 €`;
         {perishables.length === 0 ? (
           <div style={{ padding: "2rem", textAlign: "center", color: "var(--apple-text-secondary)", background: "var(--apple-surface-secondary)", borderRadius: "var(--radius-lg)" }}>
             <span style={{ fontSize: "1.8rem", display: "block", marginBottom: "0.3rem" }}>🎉</span>
-            <p style={{ fontWeight: 600, fontSize: "0.92rem", margin: 0, color: "var(--apple-text)" }}>¡Todo al día en la despensa!</p>
+            <p style={{ fontWeight: 600, fontSize: "0.92rem", margin: 0, color: "var(--apple-text)" }}>¡Todo al día en la nevera!</p>
             <p style={{ fontSize: "0.8rem", margin: 0, marginTop: "0.2rem" }}>No hay frescos próximos a caducar.</p>
           </div>
         ) : (
@@ -342,9 +342,6 @@ TOTAL 16.50 €`;
               </span>
               <span className="badge" style={{ fontSize: "0.74rem", background: "rgba(255, 255, 255, 0.08)", color: "var(--apple-text-secondary)" }}>
                 📋 {reconciliation.pendingRemainingCount} pendientes para otra compra
-              </span>
-              <span className="badge badge-blue" style={{ fontSize: "0.74rem" }}>
-                🥫 {reconciliation.pantryUpdatedCount} actualizados en despensa
               </span>
             </div>
             {reconciliation.matchedNames.length > 0 && (

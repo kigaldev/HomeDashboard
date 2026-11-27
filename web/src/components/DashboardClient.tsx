@@ -6,7 +6,6 @@ import { Header } from "./Header";
 import { BriefingCard } from "./BriefingCard";
 import { DinnerCard } from "./DinnerCard";
 import { ShoppingModule } from "./ShoppingModule";
-import { PantryModule } from "./PantryModule";
 import { TasksModule } from "./TasksModule";
 import { KidsModule } from "./KidsModule";
 import { CalendarModule } from "./CalendarModule";
@@ -42,7 +41,6 @@ import type {
   ShoppingItem,
   Store,
   Staple,
-  PantryItem,
   Task,
   DinnerPlan,
   SchoolRun,
@@ -67,7 +65,6 @@ const CARDS = [
   { id: "resumen", label: "Hoy", icon: (s = 16) => <IconHome size={s} /> },
   { id: "cenas", label: "Cenas", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🍽️</span> },
   { id: "compra", label: "Compra", icon: (s = 16) => <IconCart size={s} /> },
-  { id: "despensa", label: "Despensa", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🥫</span> },
   { id: "economia", label: "Economía", icon: (s = 16) => <IconEconomy size={s} /> },
   { id: "tips", label: "Tips", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>💡</span> },
   { id: "familia", label: "Familia", icon: (s = 16) => <IconFamily size={s} /> },
@@ -89,7 +86,6 @@ export function DashboardClient({
   shoppingItems = [],
   stores = [],
   staples = [],
-  pantry = [],
   tasks = [],
   schoolRun = null,
   healthUpcoming = [],
@@ -122,7 +118,6 @@ export function DashboardClient({
   incomeEvolution = [],
   news = { espana: [], cyl: [] },
   traffic = null,
-  pantryNeedsInventory = false,
   dbStatus,
 }: {
   members: Member[];
@@ -139,7 +134,6 @@ export function DashboardClient({
   shoppingItems: ShoppingItem[];
   stores: Store[];
   staples: Staple[];
-  pantry: PantryItem[];
   tasks: Task[];
   schoolRun: SchoolRun | null;
   healthUpcoming: HealthItem[];
@@ -158,7 +152,6 @@ export function DashboardClient({
   incomeEvolution?: MonthlyEvolutionItem[];
   news?: { espana: NewsItem[]; cyl: NewsItem[] };
   traffic?: CommuteTraffic | null;
-  pantryNeedsInventory?: boolean;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
   const router = useRouter();
@@ -221,9 +214,6 @@ export function DashboardClient({
   const [familyAgendaOpen, setFamilyAgendaOpen] = useState(false);
   const agendaSectionRef = useRef<HTMLDivElement>(null);
 
-  const lowStockItems = (pantry || []).filter(
-    (p) => (p.quantity_level ?? (p.status === "out" ? 0 : p.status === "low" ? 25 : 100)) <= 25
-  );
   const pendingTasksCount = (tasks || []).filter((t) => !t.done).length;
 
   const memberMap = new Map((members || []).map((m) => [m.id, m]));
@@ -360,7 +350,6 @@ export function DashboardClient({
         activeTabIndex={activeCardIndex}
         onSelectTab={goToCard}
         onTriggerScreensaver={() => setIsScreensaverActive(true)}
-        lowStockCount={lowStockItems.length}
         pendingTasksCount={pendingTasksCount}
       />
 
@@ -394,81 +383,6 @@ export function DashboardClient({
         {/* 🃏 Tarjeta 1: Hoy (Centro de Mando) */}
         <div className="deck-slide">
           <div className="deck-card wall-kiosk-card">
-            {/* Advertencia obligatoria: Inventario de Despensa (> 7 días sin actualizar) */}
-            {pantryNeedsInventory && (
-              <div
-                onClick={() => goToCard(3)}
-                className="wall-alert-banner touch-target"
-                style={{
-                  cursor: "pointer",
-                  padding: "0.65rem 1rem",
-                  borderRadius: "var(--radius-lg)",
-                  background: "rgba(255, 149, 0, 0.12)",
-                  border: "1px solid rgba(255, 149, 0, 0.35)",
-                  borderLeft: "4px solid var(--apple-orange)",
-                  boxShadow: "var(--liquid-shadow-ambient)",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "0.5rem",
-                  minHeight: "44px",
-                  marginBottom: "0.75rem",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", fontSize: "0.85rem" }}>
-                  <span style={{ fontSize: "1.2rem" }}>📋</span>
-                  <div>
-                    <p style={{ fontWeight: 700, color: "var(--apple-text)", margin: 0 }}>
-                      Inventario de Despensa necesario · Más de 7 días sin actualizar
-                    </p>
-                    <p style={{ fontSize: "0.78rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.1rem" }}>
-                      Es el momento de realizar un inventario de la despensa para que el asistente y las cenas se ajusten a las existencias reales.
-                    </p>
-                  </div>
-                </div>
-                <span className="badge badge-amber" style={{ fontSize: "0.76rem" }}>
-                  Hacer Inventario →
-                </span>
-              </div>
-            )}
-
-            {lowStockItems.length > 0 && (
-              <div
-                onClick={() => goToCard(3)}
-                className="wall-alert-banner touch-target"
-                style={{
-                  cursor: "pointer",
-                  padding: "0.6rem 0.95rem",
-                  borderRadius: "var(--radius-lg)",
-                  background: "var(--apple-surface-secondary)",
-                  borderLeft: "4px solid var(--apple-orange)",
-                  boxShadow: "var(--shadow-sm)",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: "0.5rem",
-                  minHeight: "42px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", fontSize: "0.85rem" }}>
-                  <IconCart size={16} className="text-orange" />
-                  <div>
-                    <p style={{ fontWeight: 600, color: "var(--apple-text)", margin: 0 }}>
-                      Reposición en Despensa · {lowStockItems.length} {lowStockItems.length === 1 ? "producto con stock bajo" : "productos con stock bajo"} (≤ 25%)
-                    </p>
-                    <p style={{ fontSize: "0.78rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.1rem" }}>
-                      Stock crítico: {lowStockItems.slice(0, 3).map((p) => p.name).join(", ")}
-                    </p>
-                  </div>
-                </div>
-                <span className="badge badge-amber" style={{ fontSize: "0.76rem" }}>
-                  Ver en Despensa →
-                </span>
-              </div>
-            )}
-
             <div className="wall-dashboard-grid">
               {/* Columna Izquierda: Fotografía Familiar Principal (+50% tamaño) + Briefing Diario */}
               <div className="wall-grid-col wall-grid-col-left">
@@ -525,19 +439,11 @@ export function DashboardClient({
               staples={staples}
               members={members}
               currentMemberId={currentMemberId}
-              pantry={pantry}
             />
           </div>
         </div>
 
-        {/* 🃏 Tarjeta 4: Despensa */}
-        <div className="deck-slide">
-          <div className="deck-card">
-            <PantryModule items={pantry} />
-          </div>
-        </div>
-
-        {/* 🃏 Tarjeta 5: Economía & Patrimonio Familiar (Unificada) */}
+        {/* 🃏 Tarjeta 4: Economía & Patrimonio Familiar (Unificada) */}
         <div className="deck-slide">
           <div className="deck-card">
             <EconomyModule

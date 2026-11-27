@@ -51,7 +51,7 @@ export function AiAssistantModal({
   >([
     {
       role: "assistant",
-      text: "👋 ¡Hola Kike y Lara! Soy Pepe, vuestro asistente de acción del hogar. Podéis pedirme información o darme órdenes directas por voz, texto o subiendo una foto de un ticket:\n\n• *\"Añade leche y plátanos al Mercadona\"*\n• *\"Se ha acabado el papel higiénico en la despensa\"*\n• *\"Mañana Kike lleva a Fabio al cole y Lara lo recoge\"*\n• *\"Añade tarea para Kike: pedir cita pediatra el viernes\"*\n• *\"¿Qué ropa les pongo hoy a los niños con el frío de Salamanca?\"*\n• O pulsa 📷 **Cámara** o 🖼️ **Galería** para que registre y organice automáticamente un ticket de gasto.",
+      text: "👋 ¡Hola Kike y Lara! Soy Pepe, vuestro asistente de acción del hogar. Podéis pedirme información o darme órdenes directas por voz, texto o subiendo una foto de un ticket:\n\n• *\"Añade leche y plátanos al Mercadona\"*\n• *\"Se ha acabado el papel higiénico\"* (lo añade directo a la compra)\n• *\"Mañana Kike lleva a Fabio al cole y Lara lo recoge\"*\n• *\"Añade tarea para Kike: pedir cita pediatra el viernes\"*\n• *\"¿Qué ropa les pongo hoy a los niños con el frío de Salamanca?\"*\n• O pulsa 📷 **Cámara** o 🖼️ **Galería** para registrar el gasto y tachar automáticamente lo comprado de la lista.",
     },
   ]);
   const [isPending, startTransition] = useTransition();
@@ -270,7 +270,7 @@ export function AiAssistantModal({
             ...prev,
             {
               role: "assistant",
-              text: `✅ **¡Ticket procesado y organizado por Pepe!**\n\n• **Comercio:** ${storeName}\n• **Importe:** ${totalVal} €\n• **Categoría:** ${catName}\n• **Fecha:** ${res.date || "Hoy"}\n• **Productos (${res.items?.length || 0}):** ${itemsSummary}${res.items && res.items.length > 5 ? "..." : ""}\n\nEl gasto ha quedado registrado en el desglose de Economía y los productos se han actualizado en la despensa.`,
+              text: `✅ **¡Ticket procesado y organizado por Pepe!**\n\n• **Comercio:** ${storeName}\n• **Importe:** ${totalVal} €\n• **Categoría:** ${catName}\n• **Fecha:** ${res.date || "Hoy"}\n• **Productos (${res.items?.length || 0}):** ${itemsSummary}${res.items && res.items.length > 5 ? "..." : ""}${res.reconciliation?.matchedCount ? `\n• **Lista de la compra:** ${res.reconciliation.matchedCount} producto(s) tachado(s) automáticamente (${res.reconciliation.matchedNames.join(", ")})` : ""}\n\nEl gasto ha quedado registrado en el desglose de Economía.`,
               actionExecuted: `Ticket de ${totalVal} € registrado en ${storeName} (${catName})`,
             },
           ]);
@@ -293,7 +293,7 @@ export function AiAssistantModal({
     "📅 Apuntar dentista para Lara el viernes a las 17:30",
     "🛒 Añadir leche y huevos a Mercadona",
     "✅ Tarea para Kike: Pedir cita pediatra para Bruno",
-    "📦 Se ha terminado el aceite en la despensa",
+    "🛒 ¿Qué hay pendiente en la lista de la compra?",
     "🏫 Mañana Kike lleva a Fabio y Lara lo recoge",
     "🍲 Cenamos la opción Cecotec Mambo",
     "🚗 ¿A qué hora cargo el coche eléctrico hoy?",

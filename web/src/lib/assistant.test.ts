@@ -7,7 +7,6 @@ const findEventsByQueryMock = vi.hoisted(() => vi.fn());
 const addTaskMock = vi.hoisted(() => vi.fn());
 const completeTaskByQueryMock = vi.hoisted(() => vi.fn());
 const addShoppingMock = vi.hoisted(() => vi.fn());
-const setPantryMock = vi.hoisted(() => vi.fn());
 const checkShoppingItemByNameMock = vi.hoisted(() => vi.fn());
 const setSchoolRunOverrideMock = vi.hoisted(() => vi.fn());
 const chooseDinnerMock = vi.hoisted(() => vi.fn());
@@ -30,7 +29,6 @@ vi.mock("./repo", () => ({
   getSchoolMenuRange: vi.fn(async () => []),
   getOpenTasks: vi.fn(async () => []),
   getShopping: vi.fn(async () => []),
-  getPantry: vi.fn(async () => []),
   getEnergyContracts: vi.fn(async () => []),
   addEvent: addEventMock,
   updateEvent: updateEventMock,
@@ -41,7 +39,6 @@ vi.mock("./repo", () => ({
   deleteTaskByQuery: vi.fn(),
   findTasksByQuery: vi.fn(async () => []),
   addShopping: addShoppingMock,
-  setPantry: setPantryMock,
   checkShoppingItemByName: checkShoppingItemByNameMock,
   setSchoolRunOverride: setSchoolRunOverrideMock,
   chooseDinner: chooseDinnerMock,
@@ -91,7 +88,8 @@ describe("JARVIS Assistant & Tools", () => {
     expect(names).toContain("complete_task");
     expect(names).toContain("add_shopping_items");
     expect(names).toContain("mark_shopping_items_bought");
-    expect(names).toContain("update_pantry");
+    expect(names).not.toContain("update_pantry");
+    expect(names).not.toContain("get_pantry_items");
     expect(names).toContain("set_school_run");
     expect(names).toContain("set_dinner");
     expect(names).toContain("create_expense");
@@ -106,12 +104,12 @@ describe("JARVIS Assistant & Tools", () => {
     expect(res.message).toContain("leche entera, yogures");
   });
 
-  it("procesa despensa agotada y añade a la compra para reponer", async () => {
+  it("añade directamente a la lista de la compra cuando se indica que se ha acabado un producto", async () => {
     const res = await runAgentInstruction("se ha acabado el aceite de oliva");
-    expect(setPantryMock).toHaveBeenCalledWith("aceite de oliva", "out");
-    expect(res.actionExecuted?.type).toBe("pantry");
+    expect(addShoppingMock).toHaveBeenCalledWith("aceite de oliva");
+    expect(res.actionExecuted?.type).toBe("shopping");
     expect(res.actionExecuted?.ok).toBe(true);
-    expect(res.message).toContain("agotado");
+    expect(res.message).toContain("lista de la compra");
   });
 
   it("ejecuta create_calendar_event cuando Gemini devuelve la llamada a la herramienta", async () => {

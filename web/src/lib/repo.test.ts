@@ -34,13 +34,11 @@ describe("repo + db (PGlite en memoria)", () => {
     expect((await repo.getShopping()).length).toBe(before);
   });
 
-  it("toggleShopping marca comprado y restablece la despensa", async () => {
-    await repo.setPantry("zumo test", "out"); // añade a la compra
+  it("toggleShopping marca y desmarca un producto como comprado", async () => {
+    await repo.addShopping("zumo test");
     const item = (await repo.getShopping()).find((i) => i.name === "Zumo test");
     expect(item).toBeTruthy();
     await repo.toggleShopping(item!.id);
-    const pantry = (await repo.getPantry()).find((p) => p.name === "Zumo test");
-    expect(pantry?.status).toBe("ok");
     const after = (await repo.getShopping()).find((i) => i.id === item!.id);
     expect(after?.checked).toBe(true);
   });
@@ -146,8 +144,12 @@ describe("repo + db (PGlite en memoria)", () => {
     });
   });
 
-  describe("syncPantryFromReceiptItems y recordReceipt", () => {
-    it("solo añade categorías de alimentación a la despensa e ignora descuentos", async () => {
+  describe("recordReceipt y tachado automático de la lista de la compra", () => {
+    it("tacha automáticamente de la lista de la compra los productos que coinciden con el ticket", async () => {
+      await repo.addShopping("Arroz redondo");
+      const before = (await repo.getShopping()).find((i) => i.name === "Arroz redondo" && !i.checked);
+      expect(before).toBeDefined();
+
       await repo.recordReceipt({
         storeId: 1,
         date: "25/10/2026",
@@ -155,39 +157,12 @@ describe("repo + db (PGlite en memoria)", () => {
         items: [
           { name: "Arroz redondo", totalPrice: 1.2, category: "Despensa", isPerishable: false },
           { name: "Detergente lavadora", totalPrice: 8.5, category: "Limpieza", isPerishable: false },
-          { name: "Pañales recién nacido", totalPrice: 6.0, category: "Bebé / Higiene", isPerishable: false },
           { name: "DESCUENTO EN 2ª UNIDAD", totalPrice: -1.2, category: "Descuento", isPerishable: false },
         ],
       });
 
-      const pantry = await repo.getPantry();
-      // "Arroz" debe estar en la despensa
-      expect(pantry.some((p) => p.name === "Arroz" || p.name === "Arroz redondo")).toBe(true);
-      // Ni detergente, ni pañales, ni descuentos deben autollenar la despensa
-      expect(pantry.some((p) => p.name.toLowerCase().includes("detergente"))).toBe(false);
-      expect(pantry.some((p) => p.name.toLowerCase().includes("pañales"))).toBe(false);
-      expect(pantry.some((p) => p.name.toLowerCase().includes("descuento"))).toBe(false);
-    });
-
-    it("unifica productos similares en la despensa para no duplicar (ej: Banana vs Plátanos)", async () => {
-      // Establecer 'Plátanos' en la despensa como 'low'
-      await repo.setPantry("Plátanos", "low");
-
-      // Comprar 'BANANA GRANEL' en un ticket
-      await repo.recordReceipt({
-        storeId: 1,
-        date: "2026-10-25",
-        totalAmount: 2.1,
-        items: [
-          { name: "BANANA GRANEL", totalPrice: 2.1, category: "Fruta y Verdura", isPerishable: true },
-        ],
-      });
-
-      const pantry = await repo.getPantry();
-      const bananaEntries = pantry.filter((p) => /pl[áa]tano|banana/i.test(p.name));
-      // Debe haber una única entrada unificada, y su estado debe haber pasado a 'ok'
-      expect(bananaEntries).toHaveLength(1);
-      expect(bananaEntries[0].status).toBe("ok");
+      const after = (await repo.getShopping()).find((i) => i.id === before!.id);
+      expect(after?.checked).toBe(true);
     });
 
     it("guarda la fecha real de emisión en receipts y price_history", async () => {

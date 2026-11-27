@@ -69,16 +69,16 @@ export function AgentSquadMissionControl({
       prompt: "Compara los precios de los productos entre Mercadona, Carrefour y Lidl",
     },
     {
-      id: "pantry",
-      name: "Agente de Despensa",
-      role: "Stock & Básicos Frecuentes",
+      id: "shopping",
+      name: "Agente de Compra",
+      role: "Lista & Conciliación Tickets",
       icon: (s = 18) => <IconCart size={s} />,
       color: "#FF9500", // Apple Orange
       bgGlow: "rgba(255, 149, 0, 0.15)",
       status: "active",
-      lastAction: "Supervisando nivel de existencias (0-100%) y reposición",
-      capability: "Monitor de existencias táctil y reposición automática a la compra.",
-      prompt: "Dime qué alimentos de la despensa tienen poco stock estimado",
+      lastAction: "Lista manual, peticiones al agente y tachado automático por ticket",
+      capability: "Gestiona tu lista de la compra y tacha automáticamente los productos al escanear tickets.",
+      prompt: "¿Qué productos tenemos pendientes en la lista de la compra?",
     },
     {
       id: "family",
@@ -452,7 +452,7 @@ export function AgentSquadMissionControl({
               }}
             >
               <IconCart size={12} />
-              Revisar Despensa & Compra
+              Revisar Lista de la Compra
             </button>
 
             <button

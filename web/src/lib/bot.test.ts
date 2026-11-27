@@ -29,7 +29,6 @@ vi.mock("./repo", () => ({
   findStoreId: vi.fn(async () => null),
   addShopping: vi.fn(),
   addTask: vi.fn(),
-  setPantry: vi.fn(),
 }));
 
 import { handleBotMessage, handleBotPhoto, handleBotDocument } from "./bot";
@@ -115,7 +114,6 @@ describe("handleBotPhoto", () => {
       matchedCount: 2,
       matchedNames: ["Leche entera", "Plátanos"],
       pendingRemainingCount: 3,
-      pantryUpdatedCount: 3,
     });
 
     const reply = await handleBotPhoto(fakeBuffer, "image/jpeg", "Ticket de hoy");
@@ -131,7 +129,7 @@ describe("handleBotPhoto", () => {
     expect(reply).toContain("• Leche entera — 1.05 €");
     expect(reply).toContain("• Pechuga de pollo — 5.50 €");
     expect(reply).toContain("✅ <b>Lista de la compra:</b> 2 productos tachados (Leche entera, Plátanos).");
-    expect(reply).toContain("📦 <b>Despensa:</b> 3 productos actualizados a OK.");
+    expect(reply).not.toContain("Despensa");
     expect(reply).toContain("Quedan <b>3</b> productos pendientes");
   });
 
@@ -153,7 +151,6 @@ describe("handleBotPhoto", () => {
       matchedCount: 0,
       matchedNames: [],
       pendingRemainingCount: 0,
-      pantryUpdatedCount: 1,
     });
 
     const reply = await handleBotPhoto(dataUri, "image/png");
@@ -184,7 +181,6 @@ describe("handleBotPhoto", () => {
       matchedCount: 1,
       matchedNames: ["Plátanos"],
       pendingRemainingCount: 0,
-      pantryUpdatedCount: 1,
     });
 
     const reply = await handleBotDocument(Buffer.from("fake-doc"), "ticket_carrefour.png", "image/png");

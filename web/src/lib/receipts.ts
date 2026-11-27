@@ -8,7 +8,6 @@ import {
   cleanProductName,
   normalizeItemCanonical,
   isDiscountOrPromotion,
-  syncPantryFromReceiptItems,
 } from "./repo";
 import { q } from "./db";
 export { normalizeReceiptDate };
@@ -355,7 +354,6 @@ export async function saveProcessedReceipt(parsed: ParsedReceipt, rawText?: stri
     date: receiptDate,
     totalAmount: parsed.totalAmount,
     rawText: rawText || JSON.stringify(parsed),
-    updatePantry: false,
     items,
   });
 
@@ -402,13 +400,10 @@ export async function saveProcessedReceipt(parsed: ParsedReceipt, rawText?: stri
     );
   }
 
-  // Actualizar la despensa solo con productos de alimentación/consumo habitual y unificando similares
-  const pantryUpdatedCount = await syncPantryFromReceiptItems(parsed.items);
-
   const remainingItems = pendingItems.filter((p) => !matchedIds.includes(p.id));
   const remainingNames = remainingItems.map((r) => r.name);
 
-  const summaryMessage = `Ticket de ${companyName} procesado (${parsed.totalAmount.toFixed(2)} €). ${matchedNames.length} productos tachados de la lista. Quedan ${remainingNames.length} pendientes. Despensa actualizada con ${pantryUpdatedCount} artículos.`;
+  const summaryMessage = `Ticket de ${companyName} procesado (${parsed.totalAmount.toFixed(2)} €). ${matchedNames.length} productos tachados de la lista. Quedan ${remainingNames.length} pendientes.`;
 
   return {
     receiptId: receiptId || 0,
@@ -418,7 +413,6 @@ export async function saveProcessedReceipt(parsed: ParsedReceipt, rawText?: stri
     pendingRemainingCount: remainingNames.length,
     matchedNames,
     remainingNames,
-    pantryUpdatedCount,
     summaryMessage,
   };
 }
@@ -438,15 +432,18 @@ export async function findMatchingShoppingItems(
   const receiptCleanNames = items.map((it) => ({
     original: it.name,
     clean: cleanProductName(it.name),
+    canonical: normalizeItemCanonical(it.name).toLowerCase(),
   }));
 
   const matches: MatchedShoppingItem[] = [];
 
   for (const pending of pendingItems) {
     const pendingClean = cleanProductName(pending.name);
+    const pendingCanonical = normalizeItemCanonical(pending.name).toLowerCase();
     if (!pendingClean) continue;
 
     const matched = receiptCleanNames.find((r) => {
+      if (pendingCanonical && r.canonical && pendingCanonical === r.canonical) return true;
       if (!r.clean) return false;
       if (r.clean.includes(pendingClean) || pendingClean.includes(r.clean)) return true;
       const pWords = pendingClean.split(" ").filter((w) => w.length > 2);
@@ -517,7 +514,6 @@ export async function executeReceiptActions(
       date: receiptDate,
       totalAmount: Math.round((Number(parsed.totalAmount) || 0) * 100) / 100,
       rawText: rawText || JSON.stringify(parsed),
-      updatePantry: false,
       items,
     });
     if (recId) receiptId = recId;
@@ -541,13 +537,7 @@ export async function executeReceiptActions(
     }
   }
 
-  // 3. Actualizar despensa si está seleccionado (solo alimentos/consumo y unificando similares)
-  let pantryCount = 0;
-  if (config.updatePantry && parsed.items.length > 0) {
-    pantryCount = await syncPantryFromReceiptItems(parsed.items);
-  }
-
-  // 4. Registro de garantía opcional si se especificó
+  // 3. Registro de garantía opcional si se especificó
   let warrantyCreated = false;
   if (config.registerWarranty && config.registerWarranty.itemName) {
     await q(
@@ -572,9 +562,6 @@ export async function executeReceiptActions(
   if (checkedShoppingCount > 0) {
     parts.push(`${checkedShoppingCount} productos tachados de la lista de compra (${checkedShoppingNames.join(", ")})`);
   }
-  if (pantryCount > 0) {
-    parts.push(`Despensa y nevera actualizadas (${pantryCount} artículos puestos a OK)`);
-  }
   if (warrantyCreated) {
     parts.push(`Garantía de ${config.registerWarranty?.itemName} archivada (3 años)`);
   }
@@ -588,7 +575,6 @@ export async function executeReceiptActions(
     expensesSaved: Boolean(config.saveExpense),
     checkedShoppingCount,
     checkedShoppingNames,
-    pantryCount,
     perishablesCount: parsed.items.filter((i) => i.isPerishable).length,
     warrantyCreated,
     summaryMessage,

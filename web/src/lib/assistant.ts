@@ -7,7 +7,6 @@ import {
   getEventsBetween,
   getMembers,
   addShopping,
-  setPantry,
   addTask,
   getStores,
   setSchoolRunOverride,
@@ -24,7 +23,6 @@ import {
   deleteTaskByQuery,
   checkShoppingItemByName,
   getShopping,
-  getPantry,
   recordManualExpense,
 } from "./repo";
 import { getEnergyRecommendations, parseEnergyBillText } from "./energy";
@@ -32,7 +30,7 @@ import { getEnergyRecommendations, parseEnergyBillText } from "./energy";
 export type AgentActionResult = {
   message: string;
   actionExecuted?: {
-    type: "calendar" | "task" | "shopping" | "pantry" | "school_run" | "dinner" | "energy" | "expense" | "info";
+    type: "calendar" | "task" | "shopping" | "school_run" | "dinner" | "energy" | "expense" | "info";
     description: string;
     ok: boolean;
     details?: Record<string, any>;
@@ -185,28 +183,6 @@ export const JARVIS_TOOLS: ToolDeclaration[] = [
       type: "OBJECT",
       properties: {
         store_name: { type: "STRING", description: "Filtrar por tienda opcional" },
-      },
-    },
-  },
-  {
-    name: "update_pantry",
-    description: "Actualiza el estado de un alimento en la despensa ('ok', 'low' [queda poco] o 'out' [agotado/gastado])",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        name: { type: "STRING", description: "Nombre del producto en la despensa" },
-        status: { type: "STRING", enum: ["ok", "low", "out"], description: "Estado: 'ok', 'low' o 'out'" },
-      },
-      required: ["name", "status"],
-    },
-  },
-  {
-    name: "get_pantry_items",
-    description: "Consulta el inventario de la despensa o alimentos agotados",
-    parameters: {
-      type: "OBJECT",
-      properties: {
-        filter: { type: "STRING", enum: ["all", "low_or_out", "out"], description: "Filtro de estado" },
       },
     },
   },
@@ -587,7 +563,7 @@ async function executeJarvisToolCall(
 
       return {
         success: true,
-        message: `✅ ¡Comprado! He tachado de la lista de la compra: **${marked.join(", ")}** y repuesto el stock en la despensa.`,
+        message: `✅ ¡Comprado! He tachado de la lista de la compra: **${marked.join(", ")}**.`,
         actionExecuted: {
           type: "shopping",
           description: `Marcado como comprado: ${marked.join(", ")}`,
@@ -619,54 +595,6 @@ async function executeJarvisToolCall(
           ok: true,
         },
         data: storeFiltered,
-      };
-    }
-
-    case "update_pantry": {
-      const name = String(args.name || "").trim();
-      const status = (args.status === "low" || args.status === "out" ? args.status : "ok") as "ok" | "low" | "out";
-      await setPantry(name, status);
-
-      const statusLabels = {
-        ok: "en stock (OK)",
-        low: "quedando poco",
-        out: "agotado",
-      };
-
-      const extra = status !== "ok" ? " y lo he anotado en la lista de la compra para reponerlo" : "";
-      return {
-        success: true,
-        message: `📦 Entendido. He actualizado **${name}** en la despensa como *${statusLabels[status]}*${extra}.`,
-        actionExecuted: {
-          type: "pantry",
-          description: `Despensa: ${name} marcado como ${status}`,
-          ok: true,
-          details: { name, status },
-        },
-      };
-    }
-
-    case "get_pantry_items": {
-      const pantry = await getPantry();
-      let filtered = pantry;
-      if (args.filter === "low_or_out") {
-        filtered = pantry.filter((p) => p.status === "low" || p.status === "out");
-      } else if (args.filter === "out") {
-        filtered = pantry.filter((p) => p.status === "out");
-      }
-
-      const list = filtered.map((p) => `• **${p.name}**: ${p.status === "out" ? "🔴 Agotado" : p.status === "low" ? "🟡 Queda poco" : "🟢 OK"}`).join("\n");
-      return {
-        success: true,
-        message: filtered.length > 0
-          ? `📦 **Estado de la despensa (${filtered.length} productos):**\n\n${list}`
-          : `📦 No hay productos con ese criterio en la despensa.`,
-        actionExecuted: {
-          type: "info",
-          description: `Consulta de despensa (${filtered.length} productos)`,
-          ok: true,
-        },
-        data: filtered,
       };
     }
 
@@ -884,24 +812,25 @@ export async function runAgentInstruction(
     }
   }
 
-  // ── Heurística Rápida 2: Despensa / Se ha terminado (ej. "se ha acabado la leche") ──
-  const pantryOutMatch = lower.match(/(?:se ha(?:n)? (?:acabado|terminado|gastado)|no queda(?:n)?|queda poco de|falta)\s+(.+)/i);
-  if (pantryOutMatch && !lower.includes("tiempo") && !lower.includes("tarea")) {
-    const itemName = pantryOutMatch[1]
+  // ── Heurística Rápida 2: Falta un producto / Se ha terminado → añadir a la lista de la compra ──
+  const missingItemMatch = lower.match(/(?:se ha(?:n)? (?:acabado|terminado|gastado)|no queda(?:n)?|queda poco de|falta)\s+(.+)/i);
+  if (missingItemMatch && !lower.includes("tiempo") && !lower.includes("tarea")) {
+    const itemName = missingItemMatch[1]
       .replace(/^(?:el|la|los|las|un|una|unos|unas|de|del)\s+/i, "")
+      .replace(/\s+en la despensa\b/i, "")
       .trim();
-    const isLow = lower.includes("poco");
-    const status = isLow ? "low" : "out";
-    await setPantry(itemName, status);
-    return {
-      message: `📦 Entendido. He actualizado **${itemName}** en la despensa como *${isLow ? "quedando poco" : "agotado"}* y lo he puesto en la lista de la compra para reponerlo.`,
-      actionExecuted: {
-        type: "pantry",
-        description: `Despensa: ${itemName} marcado como ${status}`,
-        ok: true,
-        details: { name: itemName, status },
-      },
-    };
+    if (itemName) {
+      await addShopping(itemName);
+      return {
+        message: `🛒 Entendido. He añadido **${itemName}** a la lista de la compra.`,
+        actionExecuted: {
+          type: "shopping",
+          description: `Añadido a la compra: ${itemName}`,
+          ok: true,
+          details: { items: [itemName] },
+        },
+      };
+    }
   }
 
   // ── Heurística Rápida 3: Turnos del Cole (ej. "mañana Kike lleva a Fabio y Lara lo recoge") ──
@@ -1033,7 +962,7 @@ export async function runAgentInstruction(
   const systemPrompt = [
     "Eres Pepe, el Asistente Inteligente del Hogar familiar de Kike, Lara, Fabio (nacido en sept 2023) y Bruno (nacido en mayo 2025) en Salamanca.",
     "Tienes control completo sobre la aplicación Home Dashboard a través de tus herramientas disponibles (tools / function declarations).",
-    "Cuando el usuario te pida crear o modificar eventos en la agenda, añadir o completar tareas, añadir o tachar productos de la compra, registrar gastos familiares ('create_expense'), o actualizar la despensa, DEBES LLAMAR A LA HERRAMIENTA CORRESPONDIENTE.",
+    "Cuando el usuario te pida crear o modificar eventos en la agenda, añadir o completar tareas, añadir o tachar productos de la compra, o registrar gastos familiares ('create_expense'), DEBES LLAMAR A LA HERRAMIENTA CORRESPONDIENTE.",
     "",
     `Hoy es ${today} (${new Date().toLocaleDateString("es-ES", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}).`,
     "",
@@ -1106,7 +1035,7 @@ export async function runAgentInstruction(
   const fallbackPrompt =
     systemPrompt +
     "\n\nSi necesitas ejecutar una acción, incluye un bloque JSON al inicio con formato:\n" +
-    '{"tool": "create_calendar_event"|"update_calendar_event"|"create_task"|"complete_task"|"add_shopping_items"|"mark_shopping_items_bought"|"update_pantry", "params": {...}}';
+    '{"tool": "create_calendar_event"|"update_calendar_event"|"create_task"|"complete_task"|"add_shopping_items"|"mark_shopping_items_bought", "params": {...}}';
 
   const aiResp = await llm(
     [

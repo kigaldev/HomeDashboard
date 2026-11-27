@@ -29,7 +29,6 @@ export type ParsedReceiptWithMatches = ParsedReceipt & {
 export type ReceiptActionConfig = {
   saveExpense: boolean;
   shoppingItemIds: number[];
-  updatePantry: boolean;
   trackPerishables: boolean;
   registerWarranty?: {
     itemName: string;
@@ -43,7 +42,6 @@ export type ReceiptExecutionResult = {
   expensesSaved: boolean;
   checkedShoppingCount: number;
   checkedShoppingNames: string[];
-  pantryCount: number;
   perishablesCount: number;
   warrantyCreated: boolean;
   summaryMessage: string;
@@ -57,7 +55,6 @@ export type ReceiptReconciliationResult = {
   pendingRemainingCount: number;
   matchedNames: string[];
   remainingNames: string[];
-  pantryUpdatedCount: number;
   summaryMessage: string;
 };
 

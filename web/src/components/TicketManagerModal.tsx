@@ -122,7 +122,6 @@ export function TicketManagerModal({
   // Configuración de acciones a realizar en esa única ventana
   const [saveExpense, setSaveExpense] = useState(true);
   const [selectedShoppingIds, setSelectedShoppingIds] = useState<number[]>([]);
-  const [updatePantry, setUpdatePantry] = useState(true);
   const [trackPerishables, setTrackPerishables] = useState(true);
   const [showWarrantyFields, setShowWarrantyFields] = useState(false);
   const [warrantyItemName, setWarrantyItemName] = useState("");
@@ -407,7 +406,6 @@ TOTAL 16.50 €`;
         const config: ReceiptActionConfig = {
           saveExpense,
           shoppingItemIds: selectedShoppingIds,
-          updatePantry,
           trackPerishables,
           registerWarranty: showWarrantyFields && warrantyItemName.trim()
             ? {
@@ -1169,36 +1167,7 @@ TOTAL 16.50 €`;
                 )}
               </div>
 
-              {/* ACCIÓN 3: Añadir a Despensa y Semáforo de Perecederos */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: "0.75rem",
-                  padding: "0.75rem 0.85rem",
-                  borderRadius: "var(--radius-md)",
-                  background: updatePantry ? "var(--apple-teal-subtle)" : "var(--apple-surface-secondary)",
-                  border: `1px solid ${updatePantry ? "var(--apple-teal)" : "var(--apple-border)"}`,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  id="act-update-pantry"
-                  checked={updatePantry}
-                  onChange={(e) => setUpdatePantry(e.target.checked)}
-                  style={{ width: "18px", height: "18px", marginTop: "0.15rem", cursor: "pointer" }}
-                />
-                <label htmlFor="act-update-pantry" style={{ cursor: "pointer", flex: 1 }}>
-                  <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)" }}>
-                    🥫 Actualizar Despensa / Nivel de Stock (100%)
-                  </div>
-                  <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.15rem" }}>
-                    Marca los artículos como reabastecidos con stock al 100% en tu despensa.
-                  </div>
-                </label>
-              </div>
-
-              {/* ACCIÓN 4: Garantía de Dispositivo o Electrodoméstico */}
+              {/* ACCIÓN 3: Garantía de Dispositivo o Electrodoméstico */}
               <div
                 style={{
                   display: "flex",
@@ -1280,7 +1249,7 @@ TOTAL 16.50 €`;
                     ⚠️ No se han detectado productos individuales en la foto
                   </div>
                   <div>
-                    Se guardará únicamente el gasto general ({parsedData.totalAmount.toFixed(2)} €), pero no se desglosarán artículos en despensa ni historial. Puedes añadir productos manualmente con el botón <strong>&ldquo;+ Añadir producto&rdquo;</strong> o pulsar en <em>&ldquo;← Repetir / Otra foto&rdquo;</em> para enfocar mejor el ticket.
+                    Se guardará únicamente el gasto general ({parsedData.totalAmount.toFixed(2)} €), pero no se desglosarán artículos en el historial. Puedes añadir productos manualmente con el botón <strong>&ldquo;+ Añadir producto&rdquo;</strong> o pulsar en <em>&ldquo;← Repetir / Otra foto&rdquo;</em> para enfocar mejor el ticket.
                   </div>
                 </div>
               )}
@@ -1534,19 +1503,6 @@ TOTAL 16.50 €`;
                   }}
                 >
                   🛒 {executionResult.checkedShoppingCount} productos tachados
-                </span>
-              )}
-              {executionResult.pantryCount > 0 && (
-                <span
-                  style={{
-                    padding: "0.3rem 0.7rem",
-                    borderRadius: "var(--radius-full)",
-                    background: "var(--apple-surface)",
-                    fontSize: "0.78rem",
-                    fontWeight: 700,
-                  }}
-                >
-                  🥫 {executionResult.pantryCount} items a despensa
                 </span>
               )}
               {/* Chip de perecederos oculto a petición del usuario */}

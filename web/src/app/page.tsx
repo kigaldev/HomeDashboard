@@ -10,7 +10,6 @@ import {
   getShopping,
   getStores,
   getStaples,
-  getPantry,
   getTasksWithHistory,
   getSchoolRun,
   getHealthUpcoming,
@@ -28,7 +27,6 @@ import {
   getMonthlyIncomes,
   getFinancialEvolution,
   syncFrequentStaples,
-  getPantryLastUpdated,
 } from "@/lib/repo";
 import { getWeather } from "@/lib/weather";
 import { ensureDinnerPlans } from "@/lib/dinners";
@@ -59,7 +57,6 @@ export default async function HomePage() {
     shoppingItems,
     stores,
     staples,
-    pantry,
     tasks,
     schoolRun,
     healthUpcoming,
@@ -78,7 +75,6 @@ export default async function HomePage() {
     incomeEvolution,
     news,
     traffic,
-    lastPantryUpdate,
   ] = await Promise.all([
     getMembers(),
     getWeather(),
@@ -88,7 +84,6 @@ export default async function HomePage() {
     getShopping(),
     getStores(),
     getStaples(),
-    getPantry(),
     getTasksWithHistory(),
     getSchoolRun(today),
     getHealthUpcoming(30),
@@ -107,12 +102,7 @@ export default async function HomePage() {
     getFinancialEvolution(6),
     getLatestNews(),
     getSchoolCommuteTraffic(),
-    getPantryLastUpdated(),
   ]);
-
-  const pantryNeedsInventory =
-    !lastPantryUpdate ||
-    Date.now() - new Date(lastPantryUpdate).getTime() > 7 * 24 * 60 * 60 * 1000;
 
   const todayWeather = weather?.days.find((d) => d.date === today) ?? null;
   const schoolLunch = schoolMenuRow?.lunch ?? null;
@@ -154,7 +144,6 @@ export default async function HomePage() {
       shoppingItems={shoppingItems}
       stores={stores}
       staples={staples}
-      pantry={pantry}
       tasks={tasks}
       schoolRun={schoolRun}
       healthUpcoming={healthUpcoming}
@@ -173,7 +162,6 @@ export default async function HomePage() {
       incomeEvolution={incomeEvolution}
       news={news}
       traffic={traffic}
-      pantryNeedsInventory={pantryNeedsInventory}
       dbStatus={getDbStatus()}
     />
   );

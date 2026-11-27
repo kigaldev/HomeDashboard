@@ -19,9 +19,6 @@ import {
   getStores,
   deleteShopping,
   clearChecked,
-  setPantry,
-  setPantryStockLevel,
-  deletePantryItem,
   addTask,
   toggleTask,
   updateTaskAssignee,
@@ -43,12 +40,10 @@ import {
   updateMemberPreference,
   setMemberPin,
   verifyMemberPin,
-  type PantryItem,
 } from "@/lib/repo";
 import { ensureDinnerPlans } from "@/lib/dinners";
 import { generateBriefing, type BriefingKind } from "@/lib/briefing";
 import { askAssistant, runAgentInstruction, type AgentActionResult } from "@/lib/assistant";
-import { generateSaturdayShoppingList } from "@/lib/weeklyShopping";
 import { syncMontessoriMenu } from "@/lib/schoolMenu";
 import { syncGoogleCalendars } from "@/lib/gcal";
 import { optimizeShoppingBasket, type BasketOptimizationResult } from "@/lib/pricesProvider";
@@ -126,32 +121,6 @@ export async function deleteShoppingAction(id: number) {
 
 export async function clearCheckedShoppingAction() {
   await clearChecked();
-  revalidatePath("/");
-}
-
-export async function setPantryStatusAction(name: string, status: PantryItem["status"]) {
-  name = parse(z.string().trim().min(1).max(120), name);
-  await setPantry(name, status);
-  revalidatePath("/");
-}
-
-export async function setPantryStockLevelAction(name: string, level: number) {
-  name = parse(z.string().trim().min(1).max(120), name);
-  level = parse(z.number().min(0).max(100), Math.round(Number(level)));
-  await setPantryStockLevel(name, level);
-  revalidatePath("/");
-}
-
-export async function addPantryItemAction(name: string, level: number = 100) {
-  name = parse(z.string().trim().min(1).max(120), name);
-  level = parse(z.number().min(0).max(100), Math.round(Number(level)));
-  await setPantryStockLevel(name, level);
-  revalidatePath("/");
-}
-
-export async function deletePantryItemAction(name: string) {
-  name = parse(z.string().trim().min(1).max(120), name);
-  await deletePantryItem(name);
   revalidatePath("/");
 }
 
@@ -282,12 +251,6 @@ export async function updateMemberAction(formData: FormData) {
 export async function updateSettingAction(key: string, value: string) {
   await setSetting(key, value);
   revalidatePath("/");
-}
-
-export async function generateSaturdayShoppingAction() {
-  const result = await generateSaturdayShoppingList();
-  revalidatePath("/");
-  return result;
 }
 
 export async function syncMontessoriMenuAction() {

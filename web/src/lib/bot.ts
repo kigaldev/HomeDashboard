@@ -2,7 +2,7 @@ import "server-only";
 import { runAgentInstruction } from "./assistant";
 import { generateBriefing, escapeHtml } from "./briefing";
 import { isoDate, parseRelativeDay } from "./dates";
-import { addShopping, addTask, findStoreId, getMembers, getOpenTasks, getShopping, getStores, setPantry } from "./repo";
+import { addShopping, addTask, findStoreId, getMembers, getOpenTasks, getShopping, getStores } from "./repo";
 import { parseReceiptImage, saveProcessedReceipt } from "./receipts";
 
 /** Convierte markdown básico (**negrita**, *cursiva*, `código`) a etiquetas HTML seguras para Telegram */
@@ -131,16 +131,21 @@ export async function handleBotMessage(text: string, telegramUserId?: string): P
     ].join("\n");
   }
 
-  // ── Despensa: "se acaba el aceite" / "no queda leche"
+  // ── Falta un producto: "se acaba el aceite" / "no queda leche" → añadir a la lista de la compra
   m = low.match(/^(?:se (?:acaba|está acabando|terminó|ha acabado)|no queda|queda poco|falta)\s+(?:el |la |los |las |de )?(.+)$/i);
   if (m) {
-    const out = /no queda|terminó|ha acabado/.test(low);
-    for (const it of splitItems(m[1])) await setPantry(it, out ? "out" : "low");
+    const stores = await getStores();
+    const cleanedText = m[1].replace(/\s+en la despensa\b/i, "").trim();
+    const items = splitItems(cleanedText);
+    for (const it of items) {
+      const targetStore = (await findStoreId(it)) || inferStoreId(it, stores);
+      await addShopping(it, { storeId: targetStore, by: me?.id });
+    }
     return [
       `✅ <b>[OK — Procesado en la App]</b>`,
-      `📦 <i>Acción realizada:</i> Despensa: ${escapeHtml(m[1])} marcado como ${out ? "agotado" : "quedando poco"}`,
+      `🛒 <i>Acción realizada:</i> Añadido a la compra: ${escapeHtml(items.join(", "))}`,
       ``,
-      `📦 Anotado en despensa y añadido a la compra: <b>${escapeHtml(m[1])}</b>`,
+      `🛒 Añadido a la lista de la compra: <b>${items.map(escapeHtml).join(", ")}</b>`,
       ``,
       `📱 <i>Visible en tiempo real en tu pantalla táctil y dashboard.</i>`,
     ].join("\n");
@@ -161,7 +166,7 @@ export async function handleBotMessage(text: string, telegramUserId?: string): P
       return (
         `✅ <b>[OK — Procesado en la App]</b>\n` +
         `🛒 <i>Acción realizada:</i> Marcado como comprado en la app: ${escapeHtml(marked.join(", "))}\n\n` +
-        `✓ Tachado(s) de la lista de la compra y stock de despensa restaurado a OK.\n\n` +
+        `✓ Tachado(s) de la lista de la compra.\n\n` +
         `📱 <i>Visible en tiempo real en tu pantalla táctil y dashboard.</i>`
       );
     }
@@ -223,9 +228,9 @@ export async function handleBotMessage(text: string, telegramUserId?: string): P
       "• <i>Pasa la reunión del cole al lunes a las 16:00</i>",
       "• <i>¿Qué tenemos en la agenda esta semana?</i>",
       "",
-      "🛒 <b>Lista de la compra y despensa:</b>",
+      "🛒 <b>Lista de la compra:</b>",
       "• <i>Añade leche y plátanos a Mercadona</i>",
-      "• <i>Se ha acabado el aceite en la despensa</i>",
+      "• <i>Se ha acabado el aceite</i>",
       "• <i>Ya he comprado la leche y los huevos</i>",
       "• <i>¿Qué hay que comprar?</i>",
       "",
@@ -251,7 +256,6 @@ export async function handleBotMessage(text: string, telegramUserId?: string): P
     const icon = {
       calendar: "📅",
       shopping: "🛒",
-      pantry: "📦",
       task: "✅",
       school_run: "🏫",
       dinner: "🍲",
@@ -344,9 +348,6 @@ export async function handleBotPhoto(
         `✅ <b>Lista de la compra:</b> ${result.matchedCount} productos tachados (${result.matchedNames.map(escapeHtml).join(", ")}).`
       );
     }
-    if (result.pantryUpdatedCount > 0) {
-      extra.push(`📦 <b>Despensa:</b> ${result.pantryUpdatedCount} productos actualizados a OK.`);
-    }
     if (result.pendingRemainingCount > 0) {
       extra.push(`📝 Quedan <b>${result.pendingRemainingCount}</b> productos pendientes en la lista de la compra.`);
     }
@@ -355,7 +356,7 @@ export async function handleBotPhoto(
       lines.push(`\n${extra.join("\n")}`);
     }
 
-    lines.push(`\n📱 <i>Disponible en tiempo real en la pantalla táctil, módulo de Economía y Despensa de la app.</i>`);
+    lines.push(`\n📱 <i>Disponible en tiempo real en la pantalla táctil y módulo de Economía de la app.</i>`);
 
     return lines.join("\n");
   } catch (err: any) {
@@ -428,9 +429,6 @@ export async function handleBotDocument(
 
       if (result.matchedCount > 0) {
         lines.push(`\n✅ <b>Lista de la compra:</b> ${result.matchedCount} productos tachados.`);
-      }
-      if (result.pantryUpdatedCount > 0) {
-        lines.push(`📦 <b>Despensa:</b> ${result.pantryUpdatedCount} productos actualizados a OK.`);
       }
 
       lines.push(`\n📱 <i>Incorporado al control de gastos y visible en la pantalla táctil del hogar.</i>`);

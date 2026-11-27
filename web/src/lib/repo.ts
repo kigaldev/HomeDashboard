@@ -25,7 +25,6 @@ export type ShoppingItem = {
   in_cart?: boolean;
 };
 export type Staple = { id: number; name: string; emoji: string; store_id: number | null };
-export type PantryItem = { id: number; name: string; status: "ok" | "low" | "out"; quantity_level?: number };
 export type Task = {
   id: number;
   title: string;
@@ -292,12 +291,6 @@ export async function toggleShopping(id: number) {
     "update shopping_items set checked = not checked, in_cart = false, checked_at = case when checked then null else now() end where id=$1",
     [id],
   );
-  // Al comprar algo de la despensa, vuelve a estado OK
-  await q(
-    `update pantry set status='ok', updated_at=now()
-     where lower(name) in (select lower(name) from shopping_items where id=$1 and checked)`,
-    [id],
-  );
 }
 export const deleteShopping = (id: number) => q("delete from shopping_items where id=$1", [id]);
 export const clearChecked = () => q("delete from shopping_items where checked");
@@ -311,49 +304,6 @@ export async function checkShoppingItemByName(name: string): Promise<{ matched: 
     return { matched: true, item: match };
   }
   return { matched: false };
-}
-
-// ── Despensa ──────────────────────────────────────────────
-export const getPantry = () =>
-  q<PantryItem>(
-    "select id, name, status, coalesce(quantity_level, case when status = 'out' then 0 when status = 'low' then 25 else 100 end) as quantity_level from pantry order by status desc, name"
-  );
-
-export async function setPantry(name: string, status: PantryItem["status"], quantity_level?: number) {
-  const pretty = name.trim()[0].toUpperCase() + name.trim().slice(1);
-  const level =
-    quantity_level !== undefined
-      ? Math.max(0, Math.min(100, Math.round(quantity_level)))
-      : status === "out"
-      ? 0
-      : status === "low"
-      ? 25
-      : 100;
-
-  await q(
-    `insert into pantry (name, status, quantity_level) values ($1, $2, $3)
-     on conflict (name) do update set status = excluded.status, quantity_level = excluded.quantity_level, updated_at = now()`,
-    [pretty, status, level],
-  );
-  if (status !== "ok") await addShopping(pretty);
-}
-
-export async function setPantryStockLevel(name: string, level: number) {
-  const cleanLevel = Math.max(0, Math.min(100, Math.round(level)));
-  const status: PantryItem["status"] = cleanLevel === 0 ? "out" : cleanLevel <= 25 ? "low" : "ok";
-  await setPantry(name, status, cleanLevel);
-  return { name, status, quantity_level: cleanLevel };
-}
-
-export async function deletePantryItem(name: string) {
-  await q("delete from pantry where lower(name) = lower($1)", [name.trim()]);
-}
-
-export async function getPantryLastUpdated(): Promise<string | null> {
-  const rows = await q<{ max_updated: string | null }>(
-    "select max(updated_at)::text as max_updated from pantry"
-  );
-  return rows[0]?.max_updated ?? null;
 }
 
 // ── Tareas ────────────────────────────────────────────────
@@ -1362,47 +1312,6 @@ export function normalizeItemCanonical(name: string): string {
 }
 
 /**
- * Determina si una categoría corresponde a alimentación o despensa de consumo habitual.
- */
-export function isPantryCategory(category?: string | null): boolean {
-  if (!category) return false;
-  const c = category
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim();
-
-  // Descartar no comestibles o de categorías ajenas a la despensa
-  if (
-    c.includes("limpieza") ||
-    c.includes("bebe") ||
-    c.includes("higiene") ||
-    c.includes("bazar") ||
-    c.includes("textil") ||
-    c.includes("mascota") ||
-    c.includes("descuento") ||
-    c.includes("promoc")
-  ) {
-    return false;
-  }
-
-  return (
-    c.includes("fruta") ||
-    c.includes("verdura") ||
-    c.includes("carne") ||
-    c.includes("carniceri") ||
-    c.includes("pesca") ||
-    c.includes("pescaderi") ||
-    c.includes("lacteo") ||
-    c.includes("leche") ||
-    c.includes("huevo") ||
-    c.includes("pan") ||
-    c.includes("panaderi") ||
-    c.includes("despensa")
-  );
-}
-
-/**
  * Detecta si una línea corresponde a un descuento, promoción, cupón o importe negativo.
  */
 export function isDiscountOrPromotion(name?: string | null, price?: number | null): boolean {
@@ -1419,98 +1328,6 @@ export function isDiscountOrPromotion(name?: string | null, price?: number | nul
     /^-?\s*dto\b/i.test(n) ||
     n.startsWith("-")
   );
-}
-
-/**
- * Busca si un producto entrante coincide semántica o canónicamente con uno existente en la despensa.
- */
-export function findPantryMatch(
-  name: string,
-  existing: { id: number; name: string }[]
-): { id: number; name: string } | null {
-  const trimmed = name.trim();
-  if (!trimmed) return null;
-
-  const canonicalTarget = normalizeItemCanonical(trimmed).toLowerCase();
-  const cleanTarget = cleanProductName(trimmed);
-
-  for (const item of existing) {
-    const itemTrimmed = item.name.trim();
-
-    // 1. Coincidencia exacta insensible a mayúsculas
-    if (itemTrimmed.toLowerCase() === trimmed.toLowerCase()) {
-      return item;
-    }
-
-    // 2. Coincidencia canónica (ej: "Banana" / "BANANA GRANEL" vs "Plátano" / "Plátanos")
-    const existingCanonical = normalizeItemCanonical(itemTrimmed).toLowerCase();
-    if (canonicalTarget && existingCanonical && canonicalTarget === existingCanonical) {
-      return item;
-    }
-
-    // 3. Coincidencia limpia idéntica
-    const existingClean = cleanProductName(itemTrimmed);
-    if (cleanTarget && existingClean && cleanTarget === existingClean) {
-      return item;
-    }
-
-    // 4. Singular / Plural (Plátano / Plátanos, Huevo / Huevos, Manzana / Manzanas)
-    if (cleanTarget && existingClean) {
-      const tStem = cleanTarget.replace(/e?s$/, "");
-      const eStem = existingClean.replace(/e?s$/, "");
-      if (tStem.length >= 4 && tStem === eStem) {
-        return item;
-      }
-    }
-  }
-
-  return null;
-}
-
-/**
- * Sincroniza productos de ticket en la despensa:
- * - Filtra únicamente categorías de alimentación / despensa habitual
- * - Ignora descuentos y promociones
- * - Unifica productos similares para evitar duplicados en la despensa
- */
-export async function syncPantryFromReceiptItems(
-  items: { name: string; totalPrice?: number; unitPrice?: number; category?: string }[]
-): Promise<number> {
-  const validItems = items.filter(
-    (i) => isPantryCategory(i.category) && !isDiscountOrPromotion(i.name, i.totalPrice ?? i.unitPrice)
-  );
-  if (validItems.length === 0) return 0;
-
-  const existingPantry = await q<{ id: number; name: string }>("select id, name from pantry");
-  let updatedCount = 0;
-
-  for (const item of validItems) {
-    const rawName = item.name.trim();
-    if (!rawName) continue;
-
-    const matched = findPantryMatch(rawName, existingPantry);
-    if (matched) {
-      if (matched.id > 0) {
-        await q("update pantry set status = 'ok', quantity_level = 100, updated_at = now() where id = $1", [matched.id]);
-      } else {
-        await q("update pantry set status = 'ok', quantity_level = 100, updated_at = now() where name = $1", [matched.name]);
-      }
-      updatedCount++;
-    } else {
-      const canonical = normalizeItemCanonical(rawName);
-      const insertName = canonical || (rawName.charAt(0).toUpperCase() + rawName.slice(1));
-      await q(
-        `insert into pantry (name, status, quantity_level, updated_at)
-         values ($1, 'ok', 100, now())
-         on conflict (name) do update set status = 'ok', quantity_level = 100, updated_at = now()`,
-        [insertName]
-      );
-      existingPantry.push({ id: 0, name: insertName });
-      updatedCount++;
-    }
-  }
-
-  return updatedCount;
 }
 
 export async function getPriceComparisons(): Promise<PriceComparison[]> {
@@ -1714,7 +1531,6 @@ export async function recordReceipt(data: {
   totalAmount: number;
   rawText?: string;
   photoUrl?: string;
-  updatePantry?: boolean;
   items: {
     name: string;
     quantity?: string;
@@ -1772,12 +1588,7 @@ export async function recordReceipt(data: {
     );
   }
 
-  // 4. Auto-actualización de Despensa a 'ok' (solo alimentos/consumo y unificando similares)
-  if (data.updatePantry !== false) {
-    await syncPantryFromReceiptItems(data.items);
-  }
-
-  // 5. Comprobar si corresponde auto-crear nueva tienda por alcanzar 3 tickets
+  // 4. Comprobar si corresponde auto-crear nueva tienda por alcanzar 3 tickets
   try {
     await checkAndPromoteCompanyStores();
   } catch (err) {

@@ -223,7 +223,7 @@ export function TipsModule({
             </div>
             <div>
               <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
-                Consejos de Ahorro en Cesta y Despensa
+                Consejos de Ahorro en la Compra
               </h3>
               <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0 }}>
                 Optimización de compras habituales entre Mercadona, Carrefour y Lidl
@@ -241,10 +241,10 @@ export function TipsModule({
               }}
             >
               <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.3rem" }}>
-                🛒 Búsqueda y Reposición Anticipada
+                🛒 Lista Manual y con Pepe
               </div>
               <p style={{ fontSize: "0.82rem", margin: 0, color: "var(--apple-text-secondary)", lineHeight: 1.45 }}>
-                Usa el selector de existencias en <b>Compra</b>: si fijas un básico al <b>25% o menos</b>, el sistema lo añade automáticamente a la lista para comprarlo en la siguiente visita.
+                Añade productos desde la pestaña <b>Compra</b> o pídeselo a <b>Pepe</b> por voz, chat o Telegram (por ejemplo, <i>&ldquo;añade leche y plátanos&rdquo;</i>).
               </p>
             </div>
 
@@ -257,10 +257,10 @@ export function TipsModule({
               }}
             >
               <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.3rem" }}>
-                🧾 Conciliación con Ticket Fotográfico
+                🧾 Tachado Automático con Ticket
               </div>
               <p style={{ fontSize: "0.82rem", margin: 0, color: "var(--apple-text-secondary)", lineHeight: 1.45 }}>
-                Al subir la foto del ticket desde el escáner o bot de Telegram, los productos tachados se reponen al <b>100% de stock</b> automáticamente en tu despensa.
+                Al subir la foto del ticket desde el escáner o el bot de Telegram, los productos coincidentes se <b>tachan automáticamente</b> de tu lista de la compra.
               </p>
             </div>
           </div>
