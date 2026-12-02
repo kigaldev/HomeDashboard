@@ -5,6 +5,7 @@ export const maxDuration = 60;
 import { isoDate, longDate, greeting, addDays } from "@/lib/dates";
 import {
   getMembers,
+  getCurrentMonthStr,
   getLatestBriefing,
   getSchoolMenu,
   getShopping,
@@ -104,6 +105,18 @@ export default async function HomePage() {
     getSchoolCommuteTraffic(),
   ]);
 
+  const currentMonthStr = getCurrentMonthStr();
+  const historicalMonths = incomeEvolution
+    .map((item) => item.month)
+    .filter((m) => m !== currentMonthStr);
+  const historicalEntries = await Promise.all(
+    historicalMonths.map(async (m) => [m, await getMonthlyExpenses(m)] as const),
+  );
+  const monthlyExpensesByMonth: Record<string, typeof monthlyExpenses> = {
+    [currentMonthStr]: monthlyExpenses,
+    ...Object.fromEntries(historicalEntries),
+  };
+
   const todayWeather = weather?.days.find((d) => d.date === today) ?? null;
   const schoolLunch = schoolMenuRow?.lunch ?? null;
   const schoolDinnerRec = schoolMenuRow?.dinner_recommendation ?? null;
@@ -151,6 +164,8 @@ export default async function HomePage() {
       receipts={receipts}
       perishables={perishables}
       monthlyExpenses={monthlyExpenses}
+      monthlyExpensesByMonth={monthlyExpensesByMonth}
+      currentMonthStr={currentMonthStr}
       priceComparisons={priceComparisons}
       habits={habits}
       energyContracts={energyContracts}

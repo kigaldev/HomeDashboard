@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   Cell,
   LabelList,
+  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -13,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import type { MonthlyEvolutionItem } from "@/lib/repo";
 
 // Mismos acentos que las variables --apple-* de globals.css
 // (los atributos SVG de Recharts no resuelven var() de forma fiable).
@@ -83,13 +85,17 @@ export function CategoryDonutChart({
 export function MonthCompareChart({
   last,
   current,
+  lastLabel = "Mes anterior",
+  currentLabel = "Mes actual",
 }: {
   last: number;
   current: number;
+  lastLabel?: string;
+  currentLabel?: string;
 }) {
   const data = [
-    { name: "Mes anterior", total: last },
-    { name: "Mes actual", total: current },
+    { name: lastLabel, total: last },
+    { name: currentLabel, total: current },
   ];
   return (
     <div style={{ width: "100%", height: 220 }} role="img" aria-label="Gasto mensual comparado">
@@ -152,6 +158,145 @@ export function EnergyCostChart({
               <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
             ))}
           </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function MonthlyEvolutionChart({
+  data,
+  onSelectMonth,
+}: {
+  data: MonthlyEvolutionItem[];
+  onSelectMonth?: (month: string) => void;
+}) {
+  return (
+    <div style={{ width: "100%", height: 240 }} role="img" aria-label="Comparativa mensual de ingresos y gastos">
+      <ResponsiveContainer>
+        <BarChart
+          data={data}
+          margin={{ top: 16, right: 12, left: -10, bottom: 0 }}
+          onClick={(state) => {
+            const payload = (state as unknown as { activePayload?: { payload?: MonthlyEvolutionItem }[] })?.activePayload?.[0]?.payload;
+            if (onSelectMonth && payload?.month) {
+              onSelectMonth(payload.month);
+            }
+          }}
+        >
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.07)" />
+          <XAxis dataKey="label" tick={tickStyle} axisLine={false} tickLine={false} />
+          <YAxis
+            tick={tickStyle}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v) => `${Math.round(Number(v))}€`}
+          />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            cursor={{ fill: "rgba(255,255,255,0.05)" }}
+            formatter={(value, name) => {
+              const label = name === "income" ? "Ingresos" : "Gastos";
+              return [`${Number(value).toFixed(2)} €`, label];
+            }}
+            labelFormatter={(label, payload) => {
+              const item = payload?.[0]?.payload as MonthlyEvolutionItem | undefined;
+              if (!item) return String(label);
+              const sign = item.savings >= 0 ? "+" : "";
+              return `${item.label} · Ahorro: ${sign}${item.savings.toFixed(2)} € (${item.savings_rate.toFixed(1)}%)`;
+            }}
+          />
+          <Legend
+            wrapperStyle={{ fontSize: 12, paddingTop: 4 }}
+            formatter={(val: string) => (val === "income" ? "Ingresos" : "Gastos")}
+          />
+          <Bar
+            dataKey="income"
+            name="income"
+            fill="#30d158"
+            radius={[6, 6, 0, 0]}
+            cursor={onSelectMonth ? "pointer" : "default"}
+          />
+          <Bar
+            dataKey="expenses"
+            name="expenses"
+            fill="#0a84ff"
+            radius={[6, 6, 0, 0]}
+            cursor={onSelectMonth ? "pointer" : "default"}
+          />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function ExpenseBreakdownEvolutionChart({
+  data,
+  onSelectMonth,
+}: {
+  data: MonthlyEvolutionItem[];
+  onSelectMonth?: (month: string) => void;
+}) {
+  return (
+    <div style={{ width: "100%", height: 240 }} role="img" aria-label="Composición del gasto por mes">
+      <ResponsiveContainer>
+        <BarChart
+          data={data}
+          margin={{ top: 16, right: 12, left: -10, bottom: 0 }}
+          onClick={(state) => {
+            const payload = (state as unknown as { activePayload?: { payload?: MonthlyEvolutionItem }[] })?.activePayload?.[0]?.payload;
+            if (onSelectMonth && payload?.month) {
+              onSelectMonth(payload.month);
+            }
+          }}
+        >
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.07)" />
+          <XAxis dataKey="label" tick={tickStyle} axisLine={false} tickLine={false} />
+          <YAxis
+            tick={tickStyle}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v) => `${Math.round(Number(v))}€`}
+          />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            cursor={{ fill: "rgba(255,255,255,0.05)" }}
+            formatter={(value, name) => {
+              const labels: Record<string, string> = {
+                recurring_total: "Fijos & Hipoteca",
+                insurances_total: "Seguros",
+                utilities_total: "Suministros",
+                receipts_total: "Tickets & Compras",
+              };
+              return [`${Number(value).toFixed(2)} €`, labels[String(name)] ?? String(name)];
+            }}
+            labelFormatter={(label, payload) => {
+              const item = payload?.[0]?.payload as MonthlyEvolutionItem | undefined;
+              return item ? `${item.label} · Total: ${item.expenses.toFixed(2)} €` : String(label);
+            }}
+          />
+          <Legend
+            wrapperStyle={{ fontSize: 12, paddingTop: 4 }}
+            formatter={(val: string) => {
+              const labels: Record<string, string> = {
+                recurring_total: "Fijos",
+                insurances_total: "Seguros",
+                utilities_total: "Suministros",
+                receipts_total: "Tickets",
+              };
+              return labels[String(val)] ?? String(val);
+            }}
+          />
+          <Bar dataKey="recurring_total" stackId="exp" fill="#5856d6" cursor={onSelectMonth ? "pointer" : "default"} />
+          <Bar dataKey="insurances_total" stackId="exp" fill="#34c759" cursor={onSelectMonth ? "pointer" : "default"} />
+          <Bar dataKey="utilities_total" stackId="exp" fill="#ff9500" cursor={onSelectMonth ? "pointer" : "default"} />
+          <Bar
+            dataKey="receipts_total"
+            stackId="exp"
+            fill="#0071e3"
+            radius={[6, 6, 0, 0]}
+            cursor={onSelectMonth ? "pointer" : "default"}
+          />
         </BarChart>
       </ResponsiveContainer>
     </div>

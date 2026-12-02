@@ -37,6 +37,7 @@ import {
   deleteRecurringExpenseAction,
   updateReceiptItemCategoryAction,
   deleteMonthlyIncomeAction,
+  copyIncomesToMonthAction,
 } from "@/app/actions";
 import {
   IconEconomy,
@@ -54,7 +55,40 @@ import { ManualExpenseModal } from "./ManualExpenseModal";
 import { ManualUtilityBillModal } from "./ManualUtilityBillModal";
 import { IncomeModal } from "./IncomeModal";
 import { DocumentViewerModal } from "./DocumentViewerModal";
-import { CategoryDonutChart, MonthCompareChart } from "./ChartsLazy";
+import {
+  CategoryDonutChart,
+  MonthCompareChart,
+  MonthlyEvolutionChart,
+  ExpenseBreakdownEvolutionChart,
+} from "./ChartsLazy";
+
+const MONTH_NAMES_FULL_ES = [
+  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+];
+const MONTH_NAMES_SHORT_ES = [
+  "Ene", "Feb", "Mar", "Abr", "May", "Jun",
+  "Jul", "Ago", "Sep", "Oct", "Nov", "Dic",
+];
+
+function formatMonthLabelEs(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_NAMES_FULL_ES[m - 1]} ${y}`;
+}
+
+function formatMonthShortEs(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_NAMES_SHORT_ES[m - 1]} ${y}`;
+}
+
+function getPrevMonthStr(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m) return ym;
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
 
 export type ReceiptItemMonthly = {
   id: number;
@@ -86,6 +120,8 @@ export function EconomyModule({
     by_category: [],
     items: [],
   },
+  monthlyExpensesByMonth = {},
+  currentMonthStr,
   priceComparisons = [],
   habits = [],
   energyContracts = [],
@@ -102,6 +138,8 @@ export function EconomyModule({
   receipts: Receipt[];
   perishables: PerishableAlert[];
   monthlyExpenses: MonthlyExpenses;
+  monthlyExpensesByMonth?: Record<string, MonthlyExpenses>;
+  currentMonthStr?: string;
   priceComparisons: PriceComparison[];
   habits: HabitInsight[];
   energyContracts: EnergyContract[];
@@ -119,9 +157,22 @@ export function EconomyModule({
   const [manualExpenseType, setManualExpenseType] = useState<"supermarket" | "general" | "recurring">("supermarket");
   const [isPending, startTransition] = useTransition();
 
+  const defaultMonth = currentMonthStr || new Date().toISOString().slice(0, 7);
+  const [selectedMonthFilter, setSelectedMonthFilter] = useState(() => defaultMonth);
+  const activeExpenses = monthlyExpensesByMonth[selectedMonthFilter] ?? monthlyExpenses;
+  const availableMonths = Array.from(
+    new Set([
+      defaultMonth,
+      ...Object.keys(monthlyExpensesByMonth),
+      ...incomeEvolution.map((i) => i.month),
+    ])
+  )
+    .filter((m) => /^\d{4}-\d{2}$/.test(m))
+    .sort((a, b) => b.localeCompare(a));
+
   // Estados interactivos para Categorías y Drag & Drop
-  const [categories, setCategories] = useState(monthlyExpenses.by_category);
-  const [monthItems, setMonthItems] = useState<ReceiptItemMonthly[]>(monthlyExpenses.items ?? []);
+  const [categories, setCategories] = useState(activeExpenses.by_category);
+  const [monthItems, setMonthItems] = useState<ReceiptItemMonthly[]>(activeExpenses.items ?? []);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [draggedItemId, setDraggedItemId] = useState<number | null>(null);
   const [dragOverCategory, setDragOverCategory] = useState<string | null>(null);
@@ -129,9 +180,10 @@ export function EconomyModule({
   const [isCategoriesListOpen, setIsCategoriesListOpen] = useState(true);
 
   useEffect(() => {
-    setCategories(monthlyExpenses.by_category);
-    setMonthItems(monthlyExpenses.items ?? []);
-  }, [monthlyExpenses]);
+    setCategories(activeExpenses.by_category);
+    setMonthItems(activeExpenses.items ?? []);
+    setSelectedCategory(null);
+  }, [activeExpenses]);
 
   // Manejo de Drag & Drop y reclasificación inmediata
   const handleDrop = (targetCategory: string, itemIdInput?: number) => {
@@ -221,8 +273,12 @@ export function EconomyModule({
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
   const [isManualExpenseOpen, setIsManualExpenseOpen] = useState(false);
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
-  const [selectedMonthFilter, setSelectedMonthFilter] = useState(() => new Date().toISOString().slice(0, 7));
+  const [editingIncome, setEditingIncome] = useState<MonthlyIncome | null>(null);
+  const [showAllMonthsIncomes, setShowAllMonthsIncomes] = useState(false);
+  const [showAllMonthsBills, setShowAllMonthsBills] = useState(false);
+  const [showAllRecurring, setShowAllRecurring] = useState(false);
   const [ticketFilter, setTicketFilter] = useState<"all" | "with_ticket" | "manual" | "supermarket">("all");
+  const [filterTicketsBySelectedMonth, setFilterTicketsBySelectedMonth] = useState(true);
   const [showScanner, setShowScanner] = useState(false);
   const [rawInput, setRawInput] = useState("");
   const [scanFeedback, setScanFeedback] = useState<string | null>(null);
@@ -249,19 +305,35 @@ export function EconomyModule({
   const elecPrice = elecContract?.energy_price_kwh ?? 0.1230;
   const gasPrice = gasContract?.energy_price_kwh ?? 0.0899;
 
-  // Cálculos de variación mensual
-  const diffMonth = monthlyExpenses.current_month_total - monthlyExpenses.last_month_total;
-  const diffPercent = monthlyExpenses.last_month_total > 0
-    ? ((diffMonth / monthlyExpenses.last_month_total) * 100).toFixed(1)
+  // Cálculos de variación mensual (respecto al mes seleccionado)
+  const diffMonth = activeExpenses.current_month_total - activeExpenses.last_month_total;
+  const diffPercent = activeExpenses.last_month_total > 0
+    ? ((diffMonth / activeExpenses.last_month_total) * 100).toFixed(1)
     : "0.0";
 
-  // Cálculos de ingresos familiares y ahorro neto
-  const currentIncome = monthlyExpenses.current_month_income ?? 0;
-  const lastIncome = monthlyExpenses.last_month_income ?? 0;
+  // Cálculos de ingresos familiares y ahorro neto (respecto al mes seleccionado)
+  const currentIncome = activeExpenses.current_month_income ?? 0;
+  const lastIncome = activeExpenses.last_month_income ?? 0;
   const diffIncome = currentIncome - lastIncome;
   const diffIncomePercent = lastIncome > 0 ? ((diffIncome / lastIncome) * 100).toFixed(1) : null;
-  const netSavings = monthlyExpenses.net_savings ?? (currentIncome - monthlyExpenses.current_month_total);
-  const savingsRate = monthlyExpenses.savings_rate ?? (currentIncome > 0 ? (netSavings / currentIncome) * 100 : 0);
+  const netSavings = activeExpenses.net_savings ?? (currentIncome - activeExpenses.current_month_total);
+  const savingsRate = activeExpenses.savings_rate ?? (currentIncome > 0 ? (netSavings / currentIncome) * 100 : 0);
+
+  // Conteo real de fuentes de ingreso y facturas para el mes seleccionado
+  const directMonthIncomes = monthlyIncomes.filter((i) => i.month === selectedMonthFilter);
+  const activeMonthIncomes =
+    directMonthIncomes.length > 0
+      ? directMonthIncomes
+      : (() => {
+          const priorRec = monthlyIncomes.filter((i) => i.is_recurring && i.month <= selectedMonthFilter);
+          if (priorRec.length === 0) return [];
+          const latestM = priorRec.reduce((max, i) => (i.month > max ? i.month : max), "");
+          return priorRec.filter((i) => i.month === latestM);
+        })();
+  const selectedMonthBillsCount = utilityBills.filter(
+    (b) => b.billing_month === selectedMonthFilter || (!b.billing_month && b.issue_date?.startsWith(selectedMonthFilter))
+  ).length;
+  const prevMonthStr = getPrevMonthStr(selectedMonthFilter);
 
   // Total anual de seguros
   const totalAnnualInsurance = insurances.reduce((acc, curr) => acc + (curr.active ? curr.annual_cost : 0), 0);
@@ -452,6 +524,73 @@ export function EconomyModule({
           </div>
         )}
 
+        {/* ── Selector de Mes (Histórico y Mes Actual) ── */}
+        {availableMonths.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "0.65rem",
+              marginTop: "1.1rem",
+              padding: "0.65rem 0.9rem",
+              borderRadius: "var(--radius-lg)",
+              background: "var(--apple-surface-secondary)",
+              border: "1px solid var(--apple-border)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <span style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--apple-text-secondary)" }}>
+                📅 Mes visualizado:
+              </span>
+              <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)" }}>
+                {formatMonthLabelEs(selectedMonthFilter)}
+              </span>
+              {selectedMonthFilter === defaultMonth && (
+                <span
+                  style={{
+                    fontSize: "0.68rem",
+                    padding: "0.1rem 0.45rem",
+                    borderRadius: "var(--radius-full)",
+                    background: "rgba(10, 132, 255, 0.16)",
+                    color: "var(--apple-blue)",
+                    fontWeight: 700,
+                  }}
+                >
+                  Actual
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+              {availableMonths.map((m) => {
+                const isSelected = m === selectedMonthFilter;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setSelectedMonthFilter(m)}
+                    style={{
+                      padding: "0.28rem 0.7rem",
+                      borderRadius: "var(--radius-full)",
+                      fontSize: "0.76rem",
+                      fontWeight: isSelected ? 700 : 500,
+                      background: isSelected ? "var(--apple-blue)" : "rgba(255, 255, 255, 0.05)",
+                      color: isSelected ? "#fff" : "var(--apple-text-secondary)",
+                      border: isSelected ? "1px solid var(--apple-blue)" : "1px solid var(--apple-border)",
+                      cursor: "pointer",
+                      transition: "all 0.15s ease",
+                    }}
+                  >
+                    {formatMonthShortEs(m)}{m === defaultMonth ? " · Hoy" : ""}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* ── Métricas Clave de Alto Nivel ── */}
         <div
           style={{
@@ -486,14 +625,14 @@ export function EconomyModule({
             </div>
             <div style={{ fontSize: "0.76rem", color: diffIncome >= 0 ? "var(--apple-green)" : "var(--apple-orange)", marginTop: "0.2rem", fontWeight: 600 }}>
               {diffIncomePercent ? (
-                diffIncome >= 0 ? `▲ +${diffIncome.toFixed(0)} € (+${diffIncomePercent}%) vs mes ant.` : `▼ ${diffIncome.toFixed(0)} € (${diffIncomePercent}%) vs mes ant.`
+                diffIncome >= 0 ? `▲ +${diffIncome.toFixed(0)} € (+${diffIncomePercent}%) vs ${formatMonthShortEs(prevMonthStr)}` : `▼ ${diffIncome.toFixed(0)} € (${diffIncomePercent}%) vs ${formatMonthShortEs(prevMonthStr)}`
               ) : (
-                monthlyIncomes.length > 0 ? `${monthlyIncomes.length} fuentes activas` : "Pulsa para registrar nómina"
+                activeMonthIncomes.length > 0 ? `${activeMonthIncomes.length} fuentes activas` : "Pulsa para registrar nómina"
               )}
             </div>
           </div>
 
-          {/* Gasto Mes Actual */}
+          {/* Gasto Mes Actual / Seleccionado */}
           <div
             onClick={() => setActiveTab("balance")}
             style={{
@@ -505,29 +644,33 @@ export function EconomyModule({
             }}
           >
             <div style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
-              Gasto Acumulado Mes
+              Gasto {selectedMonthFilter === defaultMonth ? "Acumulado Mes" : formatMonthShortEs(selectedMonthFilter)}
             </div>
             <div style={{ fontSize: "1.6rem", fontWeight: 800, letterSpacing: "-0.03em", marginTop: "0.3rem", color: "var(--apple-text)" }}>
-              {monthlyExpenses.current_month_total.toFixed(2)} €
+              {activeExpenses.current_month_total.toFixed(2)} €
             </div>
             <div style={{ fontSize: "0.76rem", color: diffMonth <= 0 ? "var(--apple-green)" : "var(--apple-orange)", marginTop: "0.2rem", fontWeight: 600 }}>
-              {diffMonth <= 0 ? `▼ ${diffPercent}% vs mes anterior` : `▲ +${diffPercent}% vs mes anterior`}
+              {activeExpenses.last_month_total > 0
+                ? diffMonth <= 0
+                  ? `▼ ${diffPercent}% vs ${formatMonthShortEs(prevMonthStr)}`
+                  : `▲ +${diffPercent}% vs ${formatMonthShortEs(prevMonthStr)}`
+                : `Sin datos en ${formatMonthShortEs(prevMonthStr)}`}
             </div>
-            {(monthlyExpenses.receipts_total !== undefined || monthlyExpenses.utilities_total !== undefined) && (
+            {(activeExpenses.receipts_total !== undefined || activeExpenses.utilities_total !== undefined) && (
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginTop: "0.45rem", fontSize: "0.71rem", color: "var(--apple-text-secondary)" }}>
-                <span>🛒 {(monthlyExpenses.receipts_total ?? 0).toFixed(0)} €</span>
+                <span>🛒 {(activeExpenses.receipts_total ?? 0).toFixed(0)} €</span>
                 <span>·</span>
-                <span>💡 {(monthlyExpenses.utilities_total ?? 0).toFixed(0)} €</span>
-                {Boolean(monthlyExpenses.recurring_total && monthlyExpenses.recurring_total > 0) && (
+                <span>💡 {(activeExpenses.utilities_total ?? 0).toFixed(0)} €</span>
+                {Boolean(activeExpenses.recurring_total && activeExpenses.recurring_total > 0) && (
                   <>
                     <span>·</span>
-                    <span>🔄 {(monthlyExpenses.recurring_total ?? 0).toFixed(0)} €</span>
+                    <span>🔄 {(activeExpenses.recurring_total ?? 0).toFixed(0)} €</span>
                   </>
                 )}
-                {Boolean(monthlyExpenses.insurances_total && monthlyExpenses.insurances_total > 0) && (
+                {Boolean(activeExpenses.insurances_total && activeExpenses.insurances_total > 0) && (
                   <>
                     <span>·</span>
-                    <span>🛡️ {(monthlyExpenses.insurances_total ?? 0).toFixed(0)} €</span>
+                    <span>🛡️ {(activeExpenses.insurances_total ?? 0).toFixed(0)} €</span>
                   </>
                 )}
               </div>
@@ -594,14 +737,16 @@ export function EconomyModule({
             </div>
             <div style={{ display: "flex", alignItems: "baseline", gap: "0.4rem", marginTop: "0.3rem" }}>
               <span style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--apple-text)" }}>
-                {(monthlyExpenses.utilities_total ?? 0) > 0 ? `${(monthlyExpenses.utilities_total ?? 0).toFixed(2)} €` : `${elecPrice} €`}
+                {(activeExpenses.utilities_total ?? 0) > 0 ? `${(activeExpenses.utilities_total ?? 0).toFixed(2)} €` : `${elecPrice} €`}
               </span>
               <span style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)" }}>
-                {(monthlyExpenses.utilities_total ?? 0) > 0 ? "facturado" : "/kWh luz"}
+                {(activeExpenses.utilities_total ?? 0) > 0 ? "facturado" : "/kWh luz"}
               </span>
             </div>
             <div style={{ fontSize: "0.76rem", color: "var(--apple-green)", marginTop: "0.2rem", fontWeight: 600 }}>
-              {(monthlyExpenses.utilities_total ?? 0) > 0 ? `${utilityBills?.length ?? 1} facturas este mes` : "Tarifa Plana Fija 24h activa"}
+              {(activeExpenses.utilities_total ?? 0) > 0
+                ? `${selectedMonthBillsCount} ${selectedMonthBillsCount === 1 ? "factura" : "facturas"} en ${formatMonthShortEs(selectedMonthFilter)}`
+                : "Tarifa Plana Fija 24h activa"}
             </div>
           </div>
 
@@ -791,7 +936,7 @@ export function EconomyModule({
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.5rem" }}>
                 <div>
                   <span style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--apple-text-secondary)" }}>
-                    Mes en curso · Balance Neto
+                    {formatMonthLabelEs(selectedMonthFilter)} · Balance Neto
                   </span>
                   <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginTop: "0.15rem" }}>
                     <span style={{ fontSize: "1.35rem", fontWeight: 800, color: netSavings >= 0 ? "#30d158" : "var(--apple-red)" }}>
@@ -819,7 +964,7 @@ export function EconomyModule({
                   </div>
                   <div>
                     <span style={{ color: "var(--apple-text-secondary)" }}>Gastos: </span>
-                    <strong style={{ color: "var(--apple-text)" }}>{monthlyExpenses.current_month_total.toFixed(2)} €</strong>
+                    <strong style={{ color: "var(--apple-text)" }}>{activeExpenses.current_month_total.toFixed(2)} €</strong>
                   </div>
                 </div>
               </div>
@@ -829,12 +974,12 @@ export function EconomyModule({
                 <div style={{ width: "100%", height: "10px", background: "rgba(255,255,255,0.06)", borderRadius: "var(--radius-full)", overflow: "hidden", display: "flex" }}>
                   <div
                     style={{
-                      width: `${Math.min(100, Math.round((monthlyExpenses.current_month_total / currentIncome) * 100))}%`,
+                      width: `${Math.min(100, Math.round((activeExpenses.current_month_total / currentIncome) * 100))}%`,
                       height: "100%",
-                      background: monthlyExpenses.current_month_total > currentIncome ? "var(--apple-red)" : "var(--apple-blue)",
+                      background: activeExpenses.current_month_total > currentIncome ? "var(--apple-red)" : "var(--apple-blue)",
                       transition: "width 0.4s ease",
                     }}
-                    title={`Gastos: ${monthlyExpenses.current_month_total.toFixed(2)} €`}
+                    title={`Gastos: ${activeExpenses.current_month_total.toFixed(2)} €`}
                   />
                   {netSavings > 0 && (
                     <div
@@ -855,75 +1000,120 @@ export function EconomyModule({
               )}
             </div>
 
-            {/* Evolución Histórica de los últimos meses */}
+            {/* Evolución Histórica y Gráficos Comparativos */}
             {incomeEvolution.length > 0 && (
-              <div>
-                <div style={{ fontSize: "0.78rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--apple-text-secondary)", marginBottom: "0.6rem" }}>
-                  Histórico Mensual Comparado (Últimos 6 Meses)
+              <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                  <div style={{ fontSize: "0.78rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--apple-text-secondary)" }}>
+                    Histórico Mensual Comparado (Últimos 6 Meses)
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
+                    Pulsa un mes en el gráfico o tabla para ver su detalle
+                  </span>
                 </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                  {incomeEvolution.map((item) => {
-                    const maxVal = Math.max(item.income, item.expenses, 1);
-                    const incWidth = Math.min(100, Math.round((item.income / maxVal) * 100));
-                    const expWidth = Math.min(100, Math.round((item.expenses / maxVal) * 100));
 
-                    return (
-                      <div
-                        key={item.month}
-                        style={{
-                          padding: "0.75rem 0.95rem",
-                          borderRadius: "var(--radius-md)",
-                          background: "var(--apple-surface-secondary)",
-                          border: "1px solid var(--apple-border)",
-                        }}
-                      >
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.35rem", fontSize: "0.82rem" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <strong style={{ color: "var(--apple-text)" }}>{item.label}</strong>
-                            <span style={{ fontSize: "0.7rem", color: "var(--apple-text-tertiary)" }}>({item.month})</span>
-                          </div>
+                {/* Gráficos Comparativos: Ingresos vs Gastos + Composición del Gasto */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
+                  <div
+                    style={{
+                      padding: "0.85rem",
+                      borderRadius: "var(--radius-lg)",
+                      background: "var(--apple-surface-secondary)",
+                      border: "1px solid var(--apple-border)",
+                    }}
+                  >
+                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.35rem" }}>
+                      Ingresos vs Gastos Totales
+                    </div>
+                    <MonthlyEvolutionChart
+                      data={incomeEvolution}
+                      onSelectMonth={(m: string) => setSelectedMonthFilter(m)}
+                    />
+                  </div>
 
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.8rem", fontSize: "0.78rem" }}>
-                            <span>
-                              Ingresos: <strong style={{ color: "#30d158" }}>{item.income.toFixed(0)} €</strong>
-                            </span>
-                            <span>
-                              Gastos: <strong style={{ color: "var(--apple-text)" }}>{item.expenses.toFixed(0)} €</strong>
-                            </span>
-                            <span
-                              style={{
-                                fontWeight: 700,
-                                color: item.savings >= 0 ? "#30d158" : "var(--apple-red)",
-                              }}
-                            >
+                  <div
+                    style={{
+                      padding: "0.85rem",
+                      borderRadius: "var(--radius-lg)",
+                      background: "var(--apple-surface-secondary)",
+                      border: "1px solid var(--apple-border)",
+                    }}
+                  >
+                    <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.35rem" }}>
+                      Composición del Gasto por Mes
+                    </div>
+                    <ExpenseBreakdownEvolutionChart
+                      data={incomeEvolution}
+                      onSelectMonth={(m: string) => setSelectedMonthFilter(m)}
+                    />
+                  </div>
+                </div>
+
+                {/* Tabla Comparativa de un Vistazo */}
+                <div style={{ overflowX: "auto", borderRadius: "var(--radius-md)", border: "1px solid var(--apple-border)", background: "var(--apple-surface-secondary)" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.78rem", textAlign: "right" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--apple-border)", color: "var(--apple-text-secondary)", fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                        <th style={{ textAlign: "left", padding: "0.6rem 0.75rem" }}>Mes</th>
+                        <th style={{ padding: "0.6rem 0.65rem" }}>Ingresos</th>
+                        <th style={{ padding: "0.6rem 0.65rem" }}>🛒 Tickets</th>
+                        <th style={{ padding: "0.6rem 0.65rem" }}>💡 Sumin.</th>
+                        <th style={{ padding: "0.6rem 0.65rem" }}>🔄 Fijos + 🛡️</th>
+                        <th style={{ padding: "0.6rem 0.65rem" }}>Total Gasto</th>
+                        <th style={{ padding: "0.6rem 0.75rem" }}>Ahorro Neto</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...incomeEvolution].reverse().map((item) => {
+                        const isSel = item.month === selectedMonthFilter;
+                        const fixedAndIns = (item.recurring_total ?? 0) + (item.insurances_total ?? 0);
+                        return (
+                          <tr
+                            key={item.month}
+                            onClick={() => setSelectedMonthFilter(item.month)}
+                            style={{
+                              cursor: "pointer",
+                              borderBottom: "1px solid rgba(255,255,255,0.04)",
+                              background: isSel ? "rgba(10, 132, 255, 0.12)" : "transparent",
+                              transition: "background 0.15s ease",
+                            }}
+                          >
+                            <td style={{ textAlign: "left", padding: "0.6rem 0.75rem", fontWeight: 700, color: isSel ? "var(--apple-blue)" : "var(--apple-text)" }}>
+                              {item.label}
+                              {item.month === defaultMonth && (
+                                <span style={{ marginLeft: "0.4rem", fontSize: "0.65rem", padding: "0.08rem 0.35rem", borderRadius: "var(--radius-full)", background: "rgba(10, 132, 255, 0.2)", color: "var(--apple-blue)" }}>
+                                  Actual
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ padding: "0.6rem 0.65rem", fontWeight: 700, color: "#30d158" }}>
+                              {item.income.toFixed(0)} €
+                            </td>
+                            <td style={{ padding: "0.6rem 0.65rem", color: "var(--apple-text-secondary)" }}>
+                              {(item.receipts_total ?? 0).toFixed(0)} €
+                            </td>
+                            <td style={{ padding: "0.6rem 0.65rem", color: "var(--apple-text-secondary)" }}>
+                              {(item.utilities_total ?? 0).toFixed(0)} €
+                            </td>
+                            <td style={{ padding: "0.6rem 0.65rem", color: "var(--apple-text-secondary)" }}>
+                              {fixedAndIns.toFixed(0)} €
+                            </td>
+                            <td style={{ padding: "0.6rem 0.65rem", fontWeight: 700, color: "var(--apple-text)" }}>
+                              {item.expenses.toFixed(0)} €
+                            </td>
+                            <td style={{ padding: "0.6rem 0.75rem", fontWeight: 700, color: item.savings >= 0 ? "#30d158" : "var(--apple-red)" }}>
                               {item.savings >= 0 ? "+" : ""}{item.savings.toFixed(0)} €
                               {item.income > 0 && (
-                                <span style={{ fontSize: "0.7rem", fontWeight: 500, color: "var(--apple-text-secondary)", marginLeft: "0.25rem" }}>
+                                <span style={{ fontSize: "0.68rem", fontWeight: 500, color: "var(--apple-text-secondary)", marginLeft: "0.25rem" }}>
                                   ({item.savings_rate.toFixed(0)}%)
                                 </span>
                               )}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Barras visuales comparativas */}
-                        <div style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <span style={{ fontSize: "0.68rem", width: "45px", color: "#30d158" }}>Ingreso</span>
-                            <div style={{ flex: 1, height: "5px", background: "rgba(255,255,255,0.05)", borderRadius: "var(--radius-full)", overflow: "hidden" }}>
-                              <div style={{ width: `${incWidth}%`, height: "100%", background: "#30d158", borderRadius: "var(--radius-full)" }} />
-                            </div>
-                          </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                            <span style={{ fontSize: "0.68rem", width: "45px", color: "var(--apple-blue)" }}>Gasto</span>
-                            <div style={{ flex: 1, height: "5px", background: "rgba(255,255,255,0.05)", borderRadius: "var(--radius-full)", overflow: "hidden" }}>
-                              <div style={{ width: `${expWidth}%`, height: "100%", background: "var(--apple-blue)", borderRadius: "var(--radius-full)" }} />
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}
@@ -937,7 +1127,7 @@ export function EconomyModule({
                   🏪 Desglose por Establecimiento Comercial
                 </h3>
                 <p style={{ fontSize: "0.78rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
-                  {monthlyExpenses.by_store.length} comercios registrados este mes
+                  {activeExpenses.by_store.length} comercios registrados en {formatMonthLabelEs(selectedMonthFilter)}
                 </p>
               </div>
               <button
@@ -959,9 +1149,9 @@ export function EconomyModule({
 
             {isStoresBreakdownOpen && (
               <div style={{ marginTop: "1rem" }}>
-                {monthlyExpenses.by_store.length === 0 ? (
+                {activeExpenses.by_store.length === 0 ? (
                   <div style={{ padding: "1.5rem", textAlign: "center", color: "var(--apple-text-secondary)" }}>
-                    <p style={{ margin: 0, fontSize: "0.85rem" }}>Aún no hay compras registradas este mes.</p>
+                    <p style={{ margin: 0, fontSize: "0.85rem" }}>Aún no hay compras registradas en {formatMonthLabelEs(selectedMonthFilter)}.</p>
                     <button
                       onClick={() => startTransition(() => seedDemoReceiptsAction())}
                       disabled={isPending}
@@ -973,9 +1163,9 @@ export function EconomyModule({
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-                    {monthlyExpenses.by_store.map((st) => {
-                      const pct = monthlyExpenses.current_month_total > 0
-                        ? Math.round((st.total / monthlyExpenses.current_month_total) * 100)
+                    {activeExpenses.by_store.map((st) => {
+                      const pct = activeExpenses.current_month_total > 0
+                        ? Math.round((st.total / activeExpenses.current_month_total) * 100)
                         : 0;
 
                       return (
@@ -1037,14 +1227,16 @@ export function EconomyModule({
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
                 <CategoryDonutChart
                   data={categories}
-                  onSelectCategory={(catName) => {
+                  onSelectCategory={(catName: string) => {
                     setSelectedCategory((prev) => (prev === catName ? null : catName));
                     setIsCategoriesListOpen(true);
                   }}
                 />
                 <MonthCompareChart
-                  last={monthlyExpenses.last_month_total}
-                  current={categories.reduce((acc, c) => acc + c.total, 0)}
+                  last={activeExpenses.last_month_total}
+                  current={activeExpenses.current_month_total}
+                  lastLabel={formatMonthShortEs(prevMonthStr)}
+                  currentLabel={formatMonthShortEs(selectedMonthFilter)}
                 />
               </div>
 
@@ -1400,19 +1592,23 @@ export function EconomyModule({
             >
               <div style={{ padding: "0.9rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                 <span style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)", fontWeight: 700, textTransform: "uppercase" }}>
-                  Ingreso Total Este Mes
+                  Ingreso Total ({formatMonthShortEs(selectedMonthFilter)})
                 </span>
                 <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "#30d158", marginTop: "0.2rem" }}>
                   {currentIncome.toFixed(2)} €
                 </div>
                 <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                  Base para cálculo de ahorro
+                  {directMonthIncomes.length > 0
+                    ? `${activeMonthIncomes.length} fuentes registradas`
+                    : activeMonthIncomes.length > 0
+                    ? `${activeMonthIncomes.length} fuentes recurrentes activas`
+                    : "Base para cálculo de ahorro"}
                 </span>
               </div>
 
               <div style={{ padding: "0.9rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                 <span style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)", fontWeight: 700, textTransform: "uppercase" }}>
-                  Ingresos Mes Anterior
+                  Ingresos {formatMonthShortEs(prevMonthStr)}
                 </span>
                 <div style={{ fontSize: "1.5rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.2rem" }}>
                   {lastIncome.toFixed(2)} €
@@ -1424,13 +1620,13 @@ export function EconomyModule({
 
               <div style={{ padding: "0.9rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                 <span style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)", fontWeight: 700, textTransform: "uppercase" }}>
-                  Ahorro Neto Previsto
+                  Ahorro Neto ({formatMonthShortEs(selectedMonthFilter)})
                 </span>
                 <div style={{ fontSize: "1.5rem", fontWeight: 800, color: netSavings >= 0 ? "#30d158" : "var(--apple-red)", marginTop: "0.2rem" }}>
                   {netSavings >= 0 ? "+" : ""}{netSavings.toFixed(2)} €
                 </div>
                 <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                  Tras cubrir {monthlyExpenses.current_month_total.toFixed(0)} € de gastos
+                  Tras cubrir {activeExpenses.current_month_total.toFixed(0)} € de gastos
                 </span>
               </div>
             </div>
@@ -1438,153 +1634,273 @@ export function EconomyModule({
 
           {/* Listado de Ingresos */}
           <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
-            <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.85rem" }}>
-              Registros de Ingresos Familiares ({monthlyIncomes.length})
-            </div>
+            {(() => {
+              const prevMonthHasIncomes = monthlyIncomes.some((i) => i.month === prevMonthStr);
+              const displayedIncomes = showAllMonthsIncomes ? monthlyIncomes : activeMonthIncomes;
+              const isShowingInherited = !showAllMonthsIncomes && directMonthIncomes.length === 0 && activeMonthIncomes.length > 0;
 
-            {monthlyIncomes.length === 0 ? (
-              <div style={{ padding: "2.5rem 1.5rem", textAlign: "center" }}>
-                <span style={{ fontSize: "2.5rem" }}>💼</span>
-                <h4 style={{ fontSize: "1.05rem", fontWeight: 700, marginTop: "0.75rem", marginBottom: "0.35rem" }}>
-                  Aún no hay ingresos registrados
-                </h4>
-                <p style={{ fontSize: "0.8rem", color: "var(--apple-text-secondary)", maxWidth: "420px", margin: "0 auto 1.25rem" }}>
-                  Registra la nómina de Kike, la de Lara o cualquier otro ingreso familiar para activar la comparativa y el cálculo de ahorro en tiempo real.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setIsIncomeModalOpen(true)}
-                  style={{
-                    background: "#30d158",
-                    color: "#000",
-                    fontWeight: 700,
-                    fontSize: "0.85rem",
-                    padding: "0.55rem 1.25rem",
-                    borderRadius: "var(--radius-md)",
-                    border: "none",
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "0.4rem",
-                  }}
-                >
-                  <IconPlus size={15} />
-                  <span>Registrar Primera Nómina</span>
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                {monthlyIncomes.map((inc) => (
-                  <div
-                    key={inc.id}
-                    style={{
-                      padding: "1rem",
-                      borderRadius: "var(--radius-md)",
-                      background: "var(--apple-surface-secondary)",
-                      border: "1px solid var(--apple-border)",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: "0.75rem",
-                    }}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-                      <div
-                        style={{
-                          width: "2.5rem",
-                          height: "2.5rem",
-                          borderRadius: "0.6rem",
-                          background: "rgba(48, 209, 88, 0.15)",
-                          color: "#30d158",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: "1.2rem",
-                        }}
-                      >
-                        💼
-                      </div>
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                          <strong style={{ fontSize: "0.95rem", color: "var(--apple-text)" }}>
-                            {inc.source}
-                          </strong>
-                          {inc.member_name && (
-                            <span
-                              style={{
-                                fontSize: "0.7rem",
-                                padding: "0.1rem 0.5rem",
-                                borderRadius: "var(--radius-full)",
-                                background: "rgba(0, 113, 227, 0.12)",
-                                color: "var(--apple-blue)",
-                                fontWeight: 600,
-                              }}
-                            >
-                              👤 {inc.member_name}
-                            </span>
-                          )}
-                          {inc.is_recurring && (
-                            <span
-                              style={{
-                                fontSize: "0.7rem",
-                                padding: "0.1rem 0.5rem",
-                                borderRadius: "var(--radius-full)",
-                                background: "rgba(48, 209, 88, 0.12)",
-                                color: "#30d158",
-                                fontWeight: 600,
-                              }}
-                            >
-                              🔄 Mensual
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem", display: "flex", gap: "0.5rem" }}>
-                          <span>Mes: <strong>{inc.month}</strong></span>
-                          {inc.notes && <span>· {inc.notes}</span>}
-                        </div>
-                      </div>
+              return (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.65rem", marginBottom: "0.85rem" }}>
+                    <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)" }}>
+                      {showAllMonthsIncomes
+                        ? `Todos los Registros de Ingresos (${monthlyIncomes.length})`
+                        : `Ingresos de ${formatMonthLabelEs(selectedMonthFilter)} (${displayedIncomes.length})`}
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                      <div style={{ textAlign: "right" }}>
-                        <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#30d158" }}>
-                          +{inc.amount.toFixed(2)} €
-                        </div>
-                        <span style={{ fontSize: "0.7rem", color: "var(--apple-text-tertiary)" }}>
-                          Neto percibido
-                        </span>
-                      </div>
+                    <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                      {prevMonthHasIncomes && directMonthIncomes.length === 0 && (
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => {
+                            startTransition(async () => {
+                              await copyIncomesToMonthAction(prevMonthStr, selectedMonthFilter);
+                            });
+                          }}
+                          className="btn-secondary"
+                          style={{
+                            fontSize: "0.75rem",
+                            padding: "0.3rem 0.7rem",
+                            borderColor: "rgba(48, 209, 88, 0.4)",
+                            color: "#30d158",
+                          }}
+                        >
+                          📋 Copiar ingresos de {formatMonthShortEs(prevMonthStr)} a {formatMonthShortEs(selectedMonthFilter)}
+                        </button>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`¿Eliminar el registro de ingreso "${inc.source}"?`)) {
-                            startTransition(async () => {
-                              await deleteMonthlyIncomeAction(inc.id);
-                            });
-                          }
-                        }}
-                        className="btn-ghost"
+                        onClick={() => setShowAllMonthsIncomes((v) => !v)}
                         style={{
-                          width: "28px",
-                          height: "28px",
-                          borderRadius: "50%",
-                          padding: 0,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          color: "var(--apple-text-tertiary)",
+                          padding: "0.3rem 0.75rem",
+                          borderRadius: "var(--radius-full)",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          background: showAllMonthsIncomes ? "var(--apple-blue)" : "rgba(255, 255, 255, 0.05)",
+                          color: showAllMonthsIncomes ? "#fff" : "var(--apple-text-secondary)",
+                          border: "1px solid var(--apple-border)",
+                          cursor: "pointer",
                         }}
-                        title="Eliminar ingreso"
                       >
-                        ✕
+                        {showAllMonthsIncomes ? `📅 Ver solo ${formatMonthShortEs(selectedMonthFilter)}` : `📚 Ver todos (${monthlyIncomes.length})`}
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+
+                  {isShowingInherited && (
+                    <div
+                      style={{
+                        padding: "0.75rem 1rem",
+                        borderRadius: "var(--radius-md)",
+                        background: "rgba(10, 132, 255, 0.08)",
+                        border: "1px solid rgba(10, 132, 255, 0.25)",
+                        fontSize: "0.76rem",
+                        color: "var(--apple-text-secondary)",
+                        marginBottom: "0.85rem",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      ℹ️ <strong>{formatMonthLabelEs(selectedMonthFilter)}</strong> aún no tiene registros propios; se están aplicando automáticamente los ingresos <strong>recurrentes</strong> de {formatMonthShortEs(activeMonthIncomes[0]?.month || prevMonthStr)}. Si quieres incluir también ingresos extra o editarlos solo para {formatMonthShortEs(selectedMonthFilter)}, pulsa <strong>"Copiar ingresos de {formatMonthShortEs(prevMonthStr)}"</strong> o <strong>"+ Registrar Nuevo Ingreso"</strong>.
+                    </div>
+                  )}
+
+                  {displayedIncomes.length === 0 ? (
+                    <div style={{ padding: "2.5rem 1.5rem", textAlign: "center" }}>
+                      <span style={{ fontSize: "2.5rem" }}>💼</span>
+                      <h4 style={{ fontSize: "1.05rem", fontWeight: 700, marginTop: "0.75rem", marginBottom: "0.35rem" }}>
+                        No hay ingresos registrados en {formatMonthLabelEs(selectedMonthFilter)}
+                      </h4>
+                      <p style={{ fontSize: "0.8rem", color: "var(--apple-text-secondary)", maxWidth: "420px", margin: "0 auto 1.25rem" }}>
+                        Registra la nómina de Kike, la de Lara o copia los ingresos del mes anterior para calcular el ahorro real de {formatMonthShortEs(selectedMonthFilter)}.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingIncome(null);
+                          setIsIncomeModalOpen(true);
+                        }}
+                        style={{
+                          background: "#30d158",
+                          color: "#000",
+                          fontWeight: 700,
+                          fontSize: "0.85rem",
+                          padding: "0.55rem 1.25rem",
+                          borderRadius: "var(--radius-md)",
+                          border: "none",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "0.4rem",
+                        }}
+                      >
+                        <IconPlus size={15} />
+                        <span>Registrar Ingreso en {formatMonthShortEs(selectedMonthFilter)}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                      {displayedIncomes.map((inc) => (
+                        <div
+                          key={inc.id}
+                          style={{
+                            padding: "1rem",
+                            borderRadius: "var(--radius-md)",
+                            background: "var(--apple-surface-secondary)",
+                            border: "1px solid var(--apple-border)",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: "0.75rem",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                            <div
+                              style={{
+                                width: "2.5rem",
+                                height: "2.5rem",
+                                borderRadius: "0.6rem",
+                                background: "rgba(48, 209, 88, 0.15)",
+                                color: "#30d158",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                fontSize: "1.2rem",
+                              }}
+                            >
+                              💼
+                            </div>
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                                <strong style={{ fontSize: "0.95rem", color: "var(--apple-text)" }}>
+                                  {inc.source}
+                                </strong>
+                                {inc.member_name && (
+                                  <span
+                                    style={{
+                                      fontSize: "0.7rem",
+                                      padding: "0.1rem 0.5rem",
+                                      borderRadius: "var(--radius-full)",
+                                      background: "rgba(0, 113, 227, 0.12)",
+                                      color: "var(--apple-blue)",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    👤 {inc.member_name}
+                                  </span>
+                                )}
+                                {inc.is_recurring ? (
+                                  <span
+                                    style={{
+                                      fontSize: "0.7rem",
+                                      padding: "0.1rem 0.5rem",
+                                      borderRadius: "var(--radius-full)",
+                                      background: "rgba(48, 209, 88, 0.12)",
+                                      color: "#30d158",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    🔄 Mensual
+                                  </span>
+                                ) : (
+                                  <span
+                                    style={{
+                                      fontSize: "0.7rem",
+                                      padding: "0.1rem 0.5rem",
+                                      borderRadius: "var(--radius-full)",
+                                      background: "rgba(255, 159, 10, 0.14)",
+                                      color: "var(--apple-orange)",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    ✨ Puntual
+                                  </span>
+                                )}
+                                {isShowingInherited && (
+                                  <span
+                                    style={{
+                                      fontSize: "0.68rem",
+                                      padding: "0.1rem 0.45rem",
+                                      borderRadius: "var(--radius-full)",
+                                      background: "rgba(10, 132, 255, 0.12)",
+                                      color: "var(--apple-blue)",
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    Heredado de {inc.month}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem", display: "flex", gap: "0.5rem" }}>
+                                <span>Mes: <strong>{inc.month}</strong></span>
+                                {inc.notes && <span>· {inc.notes}</span>}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                            <div style={{ textAlign: "right", marginRight: "0.35rem" }}>
+                              <div style={{ fontSize: "1.25rem", fontWeight: 800, color: "#30d158" }}>
+                                +{inc.amount.toFixed(2)} €
+                              </div>
+                              <span style={{ fontSize: "0.7rem", color: "var(--apple-text-tertiary)" }}>
+                                Neto percibido
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingIncome(inc);
+                                setIsIncomeModalOpen(true);
+                              }}
+                              className="btn-ghost"
+                              style={{
+                                padding: "0.25rem 0.55rem",
+                                borderRadius: "var(--radius-md)",
+                                fontSize: "0.75rem",
+                                border: "1px solid var(--apple-border)",
+                                color: "var(--apple-text-secondary)",
+                              }}
+                              title="Editar ingreso"
+                            >
+                              ✏️ Editar
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`¿Eliminar el registro de ingreso "${inc.source}" (${inc.month})?`)) {
+                                  startTransition(async () => {
+                                    await deleteMonthlyIncomeAction(inc.id);
+                                  });
+                                }
+                              }}
+                              className="btn-ghost"
+                              style={{
+                                width: "28px",
+                                height: "28px",
+                                borderRadius: "50%",
+                                padding: 0,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                color: "var(--apple-text-tertiary)",
+                              }}
+                              title="Eliminar ingreso"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1761,9 +2077,12 @@ export function EconomyModule({
 
             {/* KPI Resumen del Mes Actual */}
             {(() => {
-              const currentMonthStr = new Date().toISOString().slice(0, 7);
-              const thisMonthBills = utilityBills.filter((b) => b.billing_month === currentMonthStr);
+              const activeMonthStr = selectedMonthFilter;
+              const thisMonthBills = utilityBills.filter(
+                (b) => b.billing_month === activeMonthStr || (!b.billing_month && b.issue_date?.startsWith(activeMonthStr))
+              );
               const thisMonthTotal = thisMonthBills.reduce((sum, b) => sum + b.amount, 0);
+              const displayedBills = showAllMonthsBills ? utilityBills : thisMonthBills;
 
               const serviceBadges: Record<string, { icon: string; name: string; color: string }> = {
                 luz: { icon: "💡", name: "Luz", color: "#f59e0b" },
@@ -1792,7 +2111,7 @@ export function EconomyModule({
                   >
                     <div>
                       <div style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)", textTransform: "uppercase", fontWeight: 700, letterSpacing: "0.05em" }}>
-                        Total Suministros Mes en Curso ({new Date().toLocaleDateString("es-ES", { month: "long", year: "numeric" })})
+                        Total Suministros ({formatMonthLabelEs(selectedMonthFilter)})
                       </div>
                       <div style={{ fontSize: "1.45rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.2rem" }}>
                         {thisMonthTotal > 0 ? `${thisMonthTotal.toFixed(2)} €` : "0.00 €"}
@@ -1828,16 +2147,41 @@ export function EconomyModule({
                   </div>
 
                   {/* Listado de Facturas Registradas */}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.65rem", flexWrap: "wrap", gap: "0.5rem" }}>
+                    <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--apple-text-secondary)" }}>
+                      {showAllMonthsBills
+                        ? `Todas las facturas (${utilityBills.length})`
+                        : `Facturas de ${formatMonthLabelEs(selectedMonthFilter)} (${thisMonthBills.length})`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllMonthsBills((v) => !v)}
+                      style={{
+                        padding: "0.25rem 0.65rem",
+                        borderRadius: "var(--radius-full)",
+                        fontSize: "0.73rem",
+                        fontWeight: 600,
+                        background: showAllMonthsBills ? "var(--apple-blue)" : "rgba(255, 255, 255, 0.05)",
+                        color: showAllMonthsBills ? "#fff" : "var(--apple-text-secondary)",
+                        border: "1px solid var(--apple-border)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      {showAllMonthsBills ? `📅 Ver solo ${formatMonthShortEs(selectedMonthFilter)}` : `📚 Ver todas (${utilityBills.length})`}
+                    </button>
+                  </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-                    {utilityBills.length === 0 ? (
+                    {displayedBills.length === 0 ? (
                       <div style={{ padding: "1.5rem", textAlign: "center", color: "var(--apple-text-secondary)", background: "rgba(255, 255, 255, 0.02)", borderRadius: "var(--radius-md)" }}>
-                        <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 500 }}>No hay facturas registradas todavía.</p>
+                        <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 500 }}>
+                          No hay facturas registradas en {formatMonthLabelEs(selectedMonthFilter)}.
+                        </p>
                         <p style={{ margin: 0, marginTop: "0.2rem", fontSize: "0.76rem" }}>
-                          Pulsa en <b>"Registrar Factura del Mes"</b> para añadir el recibo de este mes de luz, agua, gas o internet.
+                          Pulsa en <b>"Registrar Factura del Mes"</b> para añadir un recibo o cambia a <b>"Ver todas"</b> para consultar otros meses.
                         </p>
                       </div>
                     ) : (
-                      utilityBills.map((ub) => {
+                      displayedBills.map((ub) => {
                         const meta = serviceBadges[ub.service] || serviceBadges.otro;
                         // Formatear mes de facturación ej. 2026-11 -> Noviembre 2026
                         let formattedMonth = ub.billing_month;
@@ -1998,20 +2342,10 @@ export function EconomyModule({
                 }}
               >
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
-                  Total Compromiso Mensual Fijo
+                  Compromiso Fijo ({formatMonthShortEs(selectedMonthFilter)})
                 </div>
                 <div style={{ fontSize: "1.45rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.25rem" }}>
-                  {(recurringExpenses ?? [])
-                    .filter((r) => r.active)
-                    .reduce((acc, r) => {
-                      const amt = r.amount || 0;
-                      if (r.frequency === "2_plazos") return acc + (amt * 2) / 12;
-                      if (r.frequency === "3_plazos") return acc + (amt * 3) / 12;
-                      if (r.frequency === "trimestral") return acc + (amt * 4) / 12;
-                      if (r.frequency === "anual") return acc + amt / 12;
-                      return acc + amt;
-                    }, 0)
-                    .toFixed(2)}{" "}
+                  {(activeExpenses.recurring_total ?? 0).toFixed(2)}{" "}
                   € <span style={{ fontSize: "0.8rem", fontWeight: 500, color: "var(--apple-text-secondary)" }}>/ mes</span>
                 </div>
                 <div style={{ fontSize: "0.74rem", color: "var(--apple-green)", marginTop: "0.2rem", fontWeight: 600 }}>
@@ -2672,11 +3006,15 @@ export function EconomyModule({
               const isManualReceipt = (r: Receipt) => Boolean(r.raw_text?.startsWith("Gasto manual"));
               const isScannedReceipt = (r: Receipt) => !isManualReceipt(r);
 
-              const withTicketCount = receipts.filter(isScannedReceipt).length;
-              const manualCount = receipts.filter(isManualReceipt).length;
-              const supermarketCount = receipts.filter((r) => isSupermarket(r.store_name || r.company_name)).length;
+              const baseReceipts = filterTicketsBySelectedMonth
+                ? receipts.filter((r) => (r.date || "").startsWith(selectedMonthFilter))
+                : receipts;
 
-              const filteredReceipts = receipts.filter((r) => {
+              const withTicketCount = baseReceipts.filter(isScannedReceipt).length;
+              const manualCount = baseReceipts.filter(isManualReceipt).length;
+              const supermarketCount = baseReceipts.filter((r) => isSupermarket(r.store_name || r.company_name)).length;
+
+              const filteredReceipts = baseReceipts.filter((r) => {
                 if (ticketFilter === "with_ticket") return isScannedReceipt(r);
                 if (ticketFilter === "manual") return isManualReceipt(r);
                 if (ticketFilter === "supermarket") return isSupermarket(r.store_name || r.company_name);
@@ -2708,7 +3046,23 @@ export function EconomyModule({
                         cursor: "pointer",
                       }}
                     >
-                      Todos ({receipts.length})
+                      Todos ({baseReceipts.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterTicketsBySelectedMonth((v) => !v)}
+                      style={{
+                        padding: "0.3rem 0.75rem",
+                        borderRadius: "var(--radius-full)",
+                        fontSize: "0.76rem",
+                        fontWeight: filterTicketsBySelectedMonth ? 700 : 500,
+                        background: filterTicketsBySelectedMonth ? "rgba(48, 209, 88, 0.2)" : "rgba(255, 255, 255, 0.05)",
+                        color: filterTicketsBySelectedMonth ? "#30d158" : "var(--apple-text-secondary)",
+                        border: filterTicketsBySelectedMonth ? "1px solid rgba(48, 209, 88, 0.4)" : "1px solid var(--apple-border)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      📅 Solo {formatMonthShortEs(selectedMonthFilter)}
                     </button>
                     <button
                       type="button"
@@ -2916,8 +3270,13 @@ export function EconomyModule({
       {/* ── Modal de Ingreso Mensual y Nóminas Familiares ── */}
       <IncomeModal
         isOpen={isIncomeModalOpen}
-        onClose={() => setIsIncomeModalOpen(false)}
+        onClose={() => {
+          setIsIncomeModalOpen(false);
+          setEditingIncome(null);
+        }}
         members={members}
+        defaultMonth={selectedMonthFilter}
+        editingIncome={editingIncome}
       />
 
       {/* ── Visor de Documentos (Pólizas, Tickets y Garantías) ── */}

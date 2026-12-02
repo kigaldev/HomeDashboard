@@ -107,6 +107,8 @@ export function DashboardClient({
     by_category: [],
     items: [],
   },
+  monthlyExpensesByMonth = {},
+  currentMonthStr,
   priceComparisons = [],
   habits = [],
   energyContracts = [],
@@ -141,6 +143,8 @@ export function DashboardClient({
   receipts: Receipt[];
   perishables: PerishableAlert[];
   monthlyExpenses: MonthlyExpenses;
+  monthlyExpensesByMonth?: Record<string, MonthlyExpenses>;
+  currentMonthStr?: string;
   priceComparisons: PriceComparison[];
   habits: HabitInsight[];
   energyContracts: EnergyContract[];
@@ -450,6 +454,8 @@ export function DashboardClient({
               receipts={receipts}
               perishables={perishables}
               monthlyExpenses={monthlyExpenses}
+              monthlyExpensesByMonth={monthlyExpensesByMonth}
+              currentMonthStr={currentMonthStr}
               priceComparisons={priceComparisons}
               habits={habits}
               energyContracts={energyContracts}

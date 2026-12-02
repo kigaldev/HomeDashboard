@@ -572,6 +572,37 @@ export async function addMonthlyIncomeAction(data: {
   return { success: true, id };
 }
 
+export async function updateMonthlyIncomeAction(
+  id: number,
+  data: {
+    month: string;
+    source: string;
+    amount: number;
+    member_id?: number | null;
+    is_recurring?: boolean;
+    notes?: string;
+  }
+) {
+  const { updateMonthlyIncome } = await import("@/lib/repo");
+  await updateMonthlyIncome(id, {
+    month: data.month,
+    source: data.source,
+    amount: data.amount,
+    member_id: data.member_id || null,
+    is_recurring: data.is_recurring ?? true,
+    notes: data.notes || null,
+  });
+  revalidatePath("/");
+  return { success: true };
+}
+
+export async function copyIncomesToMonthAction(fromMonth: string, toMonth: string) {
+  const { copyIncomesToMonth } = await import("@/lib/repo");
+  const copied = await copyIncomesToMonth(fromMonth, toMonth);
+  revalidatePath("/");
+  return { success: true, copied };
+}
+
 export async function deleteMonthlyIncomeAction(id: number) {
   const { deleteMonthlyIncome } = await import("@/lib/repo");
   await deleteMonthlyIncome(id);

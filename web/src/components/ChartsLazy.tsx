@@ -17,3 +17,11 @@ export const EnergyCostChart = dynamic(
   () => import("./Charts").then((m) => m.EnergyCostChart),
   { ssr: false, loading: Placeholder },
 );
+export const MonthlyEvolutionChart = dynamic(
+  () => import("./Charts").then((m) => m.MonthlyEvolutionChart),
+  { ssr: false, loading: Placeholder },
+);
+export const ExpenseBreakdownEvolutionChart = dynamic(
+  () => import("./Charts").then((m) => m.ExpenseBreakdownEvolutionChart),
+  { ssr: false, loading: Placeholder },
+);

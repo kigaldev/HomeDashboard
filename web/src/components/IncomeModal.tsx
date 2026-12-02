@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useRef, useEffect, useTransition } from "react";
-import { addMonthlyIncomeAction } from "@/app/actions";
+import { addMonthlyIncomeAction, updateMonthlyIncomeAction } from "@/app/actions";
 import { IconEconomy, IconPlus } from "./Icons";
-import type { Member } from "@/lib/repo";
+import type { Member, MonthlyIncome } from "@/lib/repo";
 
 interface PresetIncome {
   label: string;
@@ -25,15 +25,19 @@ export function IncomeModal({
   isOpen,
   onClose,
   members = [],
+  defaultMonth,
+  editingIncome = null,
   onSuccess,
 }: {
   isOpen: boolean;
   onClose: () => void;
   members?: Member[];
+  defaultMonth?: string;
+  editingIncome?: MonthlyIncome | null;
   onSuccess?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7)); // 'YYYY-MM'
+  const [month, setMonth] = useState(() => defaultMonth || new Date().toISOString().slice(0, 7)); // 'YYYY-MM'
   const [source, setSource] = useState("Nómina");
   const [amount, setAmount] = useState("");
   const [memberId, setMemberId] = useState<number | null>(null);
@@ -46,19 +50,31 @@ export function IncomeModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (isOpen && !dialog.open) {
-      dialog.showModal();
+    if (isOpen) {
+      if (!dialog.open) dialog.showModal();
       setError(null);
-      // Auto-asignar primer miembro adulto si existe
-      if (members.length > 0 && memberId === null) {
-        const adult = members.find((m) => m.role === "adult") || members[0];
-        setMemberId(adult.id);
-        setSource(`Nómina ${adult.name}`);
+      if (editingIncome) {
+        setMonth(editingIncome.month);
+        setSource(editingIncome.source);
+        setAmount(String(editingIncome.amount));
+        setMemberId(editingIncome.member_id ?? null);
+        setIsRecurring(Boolean(editingIncome.is_recurring));
+        setNotes(editingIncome.notes ?? "");
+      } else {
+        setMonth(defaultMonth || new Date().toISOString().slice(0, 7));
+        setAmount("");
+        setNotes("");
+        setIsRecurring(true);
+        if (members.length > 0) {
+          const adult = members.find((m) => m.role === "adult") || members[0];
+          setMemberId(adult.id);
+          setSource(`Nómina ${adult.name}`);
+        }
       }
     } else if (!isOpen && dialog.open) {
       dialog.close();
     }
-  }, [isOpen, members, memberId]);
+  }, [isOpen, members, defaultMonth, editingIncome]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -109,14 +125,25 @@ export function IncomeModal({
     setError(null);
     startTransition(async () => {
       try {
-        await addMonthlyIncomeAction({
-          month,
-          source: source.trim(),
-          amount: cleanAmt,
-          member_id: memberId,
-          is_recurring: isRecurring,
-          notes: notes.trim() || undefined,
-        });
+        if (editingIncome) {
+          await updateMonthlyIncomeAction(editingIncome.id, {
+            month,
+            source: source.trim(),
+            amount: cleanAmt,
+            member_id: memberId,
+            is_recurring: isRecurring,
+            notes: notes.trim() || undefined,
+          });
+        } else {
+          await addMonthlyIncomeAction({
+            month,
+            source: source.trim(),
+            amount: cleanAmt,
+            member_id: memberId,
+            is_recurring: isRecurring,
+            notes: notes.trim() || undefined,
+          });
+        }
 
         setAmount("");
         setNotes("");
@@ -162,7 +189,7 @@ export function IncomeModal({
             </div>
             <div>
               <h3 style={{ fontSize: "1.15rem", fontWeight: 700, margin: 0, color: "var(--apple-text)" }}>
-                Registrar Ingreso Mensual
+                {editingIncome ? "Editar Ingreso Mensual" : "Registrar Ingreso Mensual"}
               </h3>
               <p style={{ fontSize: "0.78rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
                 Nóminas familiares, pagas extras o ingresos periódicos
@@ -391,7 +418,9 @@ export function IncomeModal({
               }}
             >
               <IconPlus size={15} />
-              <span>{isPending ? "Guardando..." : "Guardar Ingreso"}</span>
+              <span>
+                {isPending ? "Guardando..." : editingIncome ? "Actualizar Ingreso" : "Guardar Ingreso"}
+              </span>
             </button>
           </div>
         </form>

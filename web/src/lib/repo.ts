@@ -773,6 +773,27 @@ export interface MonthlyEvolutionItem {
   expenses: number;
   savings: number;
   savings_rate: number;
+  receipts_total?: number;
+  utilities_total?: number;
+  insurances_total?: number;
+  recurring_total?: number;
+}
+
+export function getCurrentMonthStr(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Madrid",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value ?? String(new Date().getFullYear());
+  const m = parts.find((p) => p.type === "month")?.value ?? String(new Date().getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function shiftMonthStr(monthStr: string, deltaMonths: number): string {
+  const [y, m] = monthStr.split("-").map(Number);
+  const d = new Date(y, m - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
 export function computeMonthIncomeFromList(targetMonth: string, allIncomes: MonthlyIncome[]): number {
@@ -815,62 +836,76 @@ function isRecurringActiveInMonth(rec: { start_month: string; end_month?: string
   return true;
 }
 
-export async function getMonthlyExpenses(): Promise<MonthlyExpenses> {
-  // 1. Comercios de tickets del mes actual
+export async function getMonthlyExpenses(targetMonth?: string): Promise<MonthlyExpenses> {
+  const currentMonthStr = targetMonth && /^\d{4}-\d{2}$/.test(targetMonth) ? targetMonth : getCurrentMonthStr();
+  const lastMonthStr = shiftMonthStr(currentMonthStr, -1);
+  const nextMonthStr = shiftMonthStr(currentMonthStr, 1);
+  const monthStart = `${currentMonthStr}-01`;
+  const nextMonthStart = `${nextMonthStr}-01`;
+  const prevMonthStart = `${lastMonthStr}-01`;
+
+  // 1. Comercios de tickets del mes seleccionado
   const storeRows = await q<{ store_name: string; color: string; total: number; count: number }>(
     `select coalesce(r.company_name, s.name, 'Otros') as store_name, coalesce(s.color, '#64748b') as color,
             sum(r.total_amount)::float as total, count(r.id)::int as count
      from receipts r
      left join stores s on s.id = r.store_id
-     where r.date >= date_trunc('month', current_date)
+     where r.date >= $1::date and r.date < $2::date
      group by coalesce(r.company_name, s.name, 'Otros'), s.color
      order by total desc`,
+    [monthStart, nextMonthStart],
   );
 
-  // 2. Categorías de artículos de tickets del mes actual
+  // 2. Categorías de artículos de tickets del mes seleccionado
   const categoryRows = await q<{ category: string; total: number }>(
     `select ri.category, sum(ri.total_price)::float as total
      from receipt_items ri
      join receipts r on r.id = ri.receipt_id
-     where r.date >= date_trunc('month', current_date)
+     where r.date >= $1::date and r.date < $2::date
      group by ri.category
      order by total desc`,
+    [monthStart, nextMonthStart],
   );
 
-  // 3. Totales de tickets del mes actual y mes anterior
+  // 3. Totales de tickets del mes seleccionado y mes anterior
   const [currentReceiptsRow] = await q<{ total: number }>(
-    "select coalesce(sum(total_amount), 0)::float as total from receipts where date >= date_trunc('month', current_date)",
+    "select coalesce(sum(total_amount), 0)::float as total from receipts where date >= $1::date and date < $2::date",
+    [monthStart, nextMonthStart],
   );
 
   const [lastReceiptsRow] = await q<{ total: number }>(
     `select coalesce(sum(total_amount), 0)::float as total from receipts
-     where date >= date_trunc('month', current_date - interval '1 month')
-       and date < date_trunc('month', current_date)`,
+     where date >= $1::date and date < $2::date`,
+    [prevMonthStart, monthStart],
   );
 
-  // 4. Suministros (utility_bills) del mes actual y mes anterior
+  // 4. Suministros (utility_bills) del mes seleccionado y mes anterior
   const currentBills = await q<{ id: number; service: string; provider: string | null; amount: number; billing_month: string; issue_date: string; notes: string | null }>(
     `select id, service, provider, amount::float as amount, billing_month, issue_date::text, notes
      from utility_bills
-     where billing_month = to_char(current_date, 'YYYY-MM')
-        or (billing_month is null and issue_date >= date_trunc('month', current_date))
-     order by amount desc`
+     where billing_month = $1
+        or (billing_month is null and issue_date >= $2::date and issue_date < $3::date)
+     order by amount desc`,
+    [currentMonthStr, monthStart, nextMonthStart],
   );
 
   const [lastBillsRow] = await q<{ total: number }>(
     `select coalesce(sum(amount), 0)::float as total
      from utility_bills
-     where billing_month = to_char(current_date - interval '1 month', 'YYYY-MM')
-        or (billing_month is null and issue_date >= date_trunc('month', current_date - interval '1 month') and issue_date < date_trunc('month', current_date))`
+     where billing_month = $1
+        or (billing_month is null and issue_date >= $2::date and issue_date < $3::date)`,
+    [lastMonthStr, prevMonthStart, monthStart],
   );
 
-  // 5. Pólizas de seguros activas (family_insurances)
-  const activeInsurances = await q<{ id: number; title: string; category: string; provider: string | null; annual_cost: number; payment_frequency: string | null; renewal_date: string; notes: string | null }>(
+  // 5. Pólizas de seguros activas (family_insurances, vigentes desde Nov 2026)
+  const activeInsurancesRaw = await q<{ id: number; title: string; category: string; provider: string | null; annual_cost: number; payment_frequency: string | null; renewal_date: string; notes: string | null }>(
     `select id, title, category, provider, annual_cost::float as annual_cost, payment_frequency, renewal_date::text, notes
      from family_insurances
      where active = true
      order by annual_cost desc`
   );
+  const activeInsurances = currentMonthStr >= "2026-11" ? activeInsurancesRaw : [];
+  const lastInsurances = lastMonthStr >= "2026-11" ? activeInsurancesRaw : [];
 
   // 6. Gastos Periódicos y Recurrentes (Hipoteca, Inversiones, Suscripciones...)
   const recurringRows = await q<{
@@ -891,7 +926,7 @@ export async function getMonthlyExpenses(): Promise<MonthlyExpenses> {
      order by amount desc`
   );
 
-  // 7. Artículos de tickets del mes actual
+  // 7. Artículos de tickets del mes seleccionado
   const items = await q<ReceiptItemMonthly>(
     `select ri.id, ri.receipt_id, ri.name, ri.quantity, ri.unit_price::float as unit_price,
             ri.total_price::float as total_price, ri.category,
@@ -899,14 +934,10 @@ export async function getMonthlyExpenses(): Promise<MonthlyExpenses> {
      from receipt_items ri
      join receipts r on r.id = ri.receipt_id
      left join stores s on s.id = r.store_id
-     where r.date >= date_trunc('month', current_date)
+     where r.date >= $1::date and r.date < $2::date
      order by ri.total_price desc, ri.name asc`,
+    [monthStart, nextMonthStart],
   );
-
-  const currentMonthStr = new Date().toISOString().slice(0, 7);
-  const lastMonthDate = new Date();
-  lastMonthDate.setMonth(lastMonthDate.getMonth() - 1);
-  const lastMonthStr = lastMonthDate.toISOString().slice(0, 7);
 
   const activeCurrentRecurring = recurringRows.filter((r) => isRecurringActiveInMonth(r, currentMonthStr));
   const activeLastRecurring = recurringRows.filter((r) => isRecurringActiveInMonth(r, lastMonthStr));
@@ -920,8 +951,9 @@ export async function getMonthlyExpenses(): Promise<MonthlyExpenses> {
 
   const lastReceiptsTotal = Number((lastReceiptsRow?.total ?? 0).toFixed(2));
   const lastUtilitiesTotal = Number((lastBillsRow?.total ?? 0).toFixed(2));
+  const lastInsurancesTotal = Number(lastInsurances.reduce((acc, ins) => acc + ((ins.annual_cost || 0) / 12), 0).toFixed(2));
   const lastRecurringTotal = Number(activeLastRecurring.reduce((acc, r) => acc + computeRecurringMonthlyCost(r), 0).toFixed(2));
-  const lastTotal = Number((lastReceiptsTotal + lastUtilitiesTotal + insurancesTotal + lastRecurringTotal).toFixed(2));
+  const lastTotal = Number((lastReceiptsTotal + lastUtilitiesTotal + lastInsurancesTotal + lastRecurringTotal).toFixed(2));
 
   // Mapa de categorías integrado (Alimentación + Suministros + Pólizas + Recurrentes)
   const categoryMap = new Map<string, number>();
@@ -2070,19 +2102,72 @@ export async function addMonthlyIncome(data: {
   return row?.id ?? 0;
 }
 
+export async function updateMonthlyIncome(
+  id: number,
+  data: {
+    month: string;
+    source: string;
+    amount: number;
+    member_id?: number | null;
+    is_recurring?: boolean;
+    notes?: string | null;
+  }
+): Promise<void> {
+  await q(
+    `update monthly_incomes
+     set month = $1, source = $2, amount = $3, member_id = $4, is_recurring = $5, notes = $6
+     where id = $7`,
+    [
+      data.month,
+      data.source || "Nómina / Ingreso Principal",
+      data.amount,
+      data.member_id || null,
+      data.is_recurring ?? true,
+      data.notes || null,
+      id,
+    ]
+  );
+}
+
+export async function copyIncomesToMonth(fromMonth: string, toMonth: string): Promise<number> {
+  const sourceIncomes = await getMonthlyIncomes(fromMonth);
+  if (sourceIncomes.length === 0) return 0;
+
+  const existingTarget = await getMonthlyIncomes(toMonth);
+  const existingKeys = new Set(
+    existingTarget.map((i) => `${i.source.trim().toLowerCase()}::${Number(i.amount).toFixed(2)}`)
+  );
+
+  let copied = 0;
+  for (const inc of sourceIncomes) {
+    const key = `${inc.source.trim().toLowerCase()}::${Number(inc.amount).toFixed(2)}`;
+    if (existingKeys.has(key)) continue;
+    await addMonthlyIncome({
+      month: toMonth,
+      source: inc.source,
+      amount: inc.amount,
+      member_id: inc.member_id ?? null,
+      is_recurring: inc.is_recurring,
+      notes: inc.notes ?? null,
+    });
+    copied += 1;
+  }
+  return copied;
+}
+
 export async function deleteMonthlyIncome(id: number): Promise<void> {
   await q("delete from monthly_incomes where id = $1", [id]);
 }
 
 export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvolutionItem[]> {
   const MONTH_NAMES_ES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
-  const now = new Date();
+  const currentMonthStr = getCurrentMonthStr();
   const months: { str: string; label: string }[] = [];
 
   for (let i = monthsCount - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const mStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    const label = `${MONTH_NAMES_ES[d.getMonth()]} ${d.getFullYear()}`;
+    const mStr = shiftMonthStr(currentMonthStr, -i);
+    const [yStr, mNumStr] = mStr.split("-");
+    const label = `${MONTH_NAMES_ES[Number(mNumStr) - 1]} ${yStr}`;
     months.push({ str: mStr, label });
   }
 
@@ -2154,6 +2239,10 @@ export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvo
         expenses: totalExpenses,
         savings,
         savings_rate: savingsRate,
+        receipts_total: Number(recTotal.toFixed(2)),
+        utilities_total: Number(utilTotal.toFixed(2)),
+        insurances_total: Number(insForMonth.toFixed(2)),
+        recurring_total: Number(recurringTotal.toFixed(2)),
       };
     })
     .filter((m) => m.income > 0 || m.expenses > 0);
