@@ -22,7 +22,7 @@ services:
       interval: 10s
       retries: 5
 
-  # Dashboard (Next.js) – accesible en la LAN y por Tailscale en :3000
+  # Dashboard (Next.js) – accesible en la LAN y por Tailscale en :3005
   web:
     build: ../web
     restart: unless-stopped
@@ -31,7 +31,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-hogar}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hogar}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:1234/v1}
     ports:
-      - "3000:3000"
+      - "3005:3000"
     depends_on:
       db:
         condition: service_healthy
