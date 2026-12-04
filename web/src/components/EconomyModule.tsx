@@ -15,11 +15,13 @@ import type {
   MonthlyIncome,
   MonthlyEvolutionItem,
   Member,
+  SolarAutomationConfig,
 } from "@/lib/repo";
 import type { DayWeather } from "@/lib/weather";
 import type { SolarForecast } from "@/lib/solarForecast";
 import type { SemsResult } from "@/lib/sems";
 import type { OctopusResult } from "@/lib/octopus";
+import type { HomeAssistantSnapshot, DomoticDeviceId, GoodWeMode } from "@/lib/homeAssistant";
 import type { ReceiptReconciliationResult } from "@/lib/receiptShared";
 import { getEnergyRecommendations, SOLAR_PLANT_CONFIG } from "@/lib/energyShared";
 import {
@@ -41,6 +43,9 @@ import {
   updateReceiptItemCategoryAction,
   deleteMonthlyIncomeAction,
   copyIncomesToMonthAction,
+  toggleDomoticDeviceAction,
+  setGoodWeModeAction,
+  updateSolarAutomationConfigAction,
 } from "@/app/actions";
 import {
   IconEconomy,
@@ -140,6 +145,8 @@ export function EconomyModule({
   solarForecast = null,
   semsTelemetry = null,
   octopusSnapshot = null,
+  haSnapshot = null,
+  solarAutomationConfig = null,
   dbStatus,
 }: {
   receipts: Receipt[];
@@ -161,6 +168,8 @@ export function EconomyModule({
   solarForecast?: SolarForecast | null;
   semsTelemetry?: SemsResult | null;
   octopusSnapshot?: OctopusResult | null;
+  haSnapshot?: HomeAssistantSnapshot | null;
+  solarAutomationConfig?: SolarAutomationConfig | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
   const [activeTab, setActiveTab] = useState<"balance" | "incomes" | "energy" | "recurring" | "insurances" | "warranties" | "scan" | "perishables">("balance");
@@ -309,17 +318,35 @@ export function EconomyModule({
   const [isUploadingWarrantyDoc, setIsUploadingWarrantyDoc] = useState(false);
   const [viewingDoc, setViewingDoc] = useState<{ title: string; url: string } | null>(null);
 
+  const [domoticFeedback, setDomoticFeedback] = useState<string | null>(null);
+  const [autoCfg, setAutoCfg] = useState<SolarAutomationConfig>(() => ({
+    autoSurplusRadiators: solarAutomationConfig?.autoSurplusRadiators ?? true,
+    surplusThresholdW: solarAutomationConfig?.surplusThresholdW ?? 1500,
+    autoNightBatteryCharge: solarAutomationConfig?.autoNightBatteryCharge ?? true,
+    protectValleyPowerLimit: solarAutomationConfig?.protectValleyPowerLimit ?? true,
+    evMaxAmps: solarAutomationConfig?.evMaxAmps ?? 10,
+    poolInterlockEnabled: solarAutomationConfig?.poolInterlockEnabled ?? true,
+  }));
+
+  useEffect(() => {
+    if (solarAutomationConfig) {
+      setAutoCfg(solarAutomationConfig);
+    }
+  }, [solarAutomationConfig]);
+
+  const liveTelemetry = haSnapshot?.goodweLive ?? semsTelemetry?.data ?? null;
+
   const energyRecs = getEnergyRecommendations(
     energyContracts,
     todayWeather,
     new Date(),
-    semsTelemetry?.data
+    liveTelemetry
       ? {
-          pvPowerW: semsTelemetry.data.pvPowerW,
-          houseLoadW: semsTelemetry.data.houseLoadW,
-          batterySoc: semsTelemetry.data.batterySoc,
-          batteryPowerW: semsTelemetry.data.batteryPowerW,
-          gridPowerW: semsTelemetry.data.gridPowerW,
+          pvPowerW: liveTelemetry.pvPowerW,
+          houseLoadW: liveTelemetry.houseLoadW,
+          batterySoc: liveTelemetry.batterySoc,
+          batteryPowerW: liveTelemetry.batteryPowerW,
+          gridPowerW: liveTelemetry.gridPowerW,
           forecastTomorrowKwh: solarForecast?.tomorrowTotalKwh ?? null,
         }
       : solarForecast
@@ -792,8 +819,8 @@ export function EconomyModule({
               </span>
             </div>
             <div style={{ fontSize: "0.76rem", color: "var(--apple-green)", marginTop: "0.2rem", fontWeight: 600 }}>
-              {semsTelemetry?.data
-                ? `🔋 ${semsTelemetry.data.batterySoc}% · ☀️ ${(semsTelemetry.data.pvPowerW / 1000).toFixed(1)} kW`
+              {liveTelemetry
+                ? `🔋 ${liveTelemetry.batterySoc}% · ☀️ ${(liveTelemetry.pvPowerW / 1000).toFixed(1)} kW`
                 : solarForecast
                 ? `☀️ Hoy ~${solarForecast.todayTotalKwh.toFixed(1)} kWh · Exced. ${energyRecs.tariffPrices.surplus.toFixed(2)}€`
                 : `${elecContract?.provider || "Octopus Energy"} · ${elecContract?.tariff_name || "Octopus Solar"}`}
@@ -1971,12 +1998,14 @@ export function EconomyModule({
                       fontSize: "0.7rem",
                       padding: "0.12rem 0.5rem",
                       borderRadius: "var(--radius-full)",
-                      background: semsTelemetry?.data ? "rgba(48, 209, 88, 0.15)" : "rgba(255, 159, 10, 0.15)",
-                      color: semsTelemetry?.data ? "#30d158" : "#ff9f0a",
+                      background: liveTelemetry ? "rgba(48, 209, 88, 0.15)" : "rgba(255, 159, 10, 0.15)",
+                      color: liveTelemetry ? "#30d158" : "#ff9f0a",
                       fontWeight: 700,
                     }}
                   >
-                    {semsTelemetry?.data
+                    {haSnapshot?.goodweLive
+                      ? "GoodWe Local · HA"
+                      : semsTelemetry?.data
                       ? `SEMS+ En vivo · ${semsTelemetry.data.inverterStatus}`
                       : semsTelemetry?.configured
                       ? "SEMS+ sin respuesta"
@@ -2004,38 +2033,38 @@ export function EconomyModule({
               )}
             </div>
 
-            {semsTelemetry?.data ? (
+            {liveTelemetry ? (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem" }}>
                 <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                   <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>☀️ Producción PV</span>
                   <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#ff9f0a", marginTop: "0.2rem" }}>
-                    {(semsTelemetry.data.pvPowerW / 1000).toFixed(2)} kW
+                    {(liveTelemetry.pvPowerW / 1000).toFixed(2)} kW
                   </div>
                   <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                    Hoy: {semsTelemetry.data.todayGenerationKwh.toFixed(1)} kWh
+                    Hoy: {liveTelemetry.todayGenerationKwh.toFixed(1)} kWh
                   </span>
                 </div>
 
                 <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                   <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>🏠 Consumo Casa</span>
                   <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.2rem" }}>
-                    {(semsTelemetry.data.houseLoadW / 1000).toFixed(2)} kW
+                    {(liveTelemetry.houseLoadW / 1000).toFixed(2)} kW
                   </div>
                   <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                    {semsTelemetry.data.houseLoadW} W actuales
+                    {liveTelemetry.houseLoadW} W actuales
                   </span>
                 </div>
 
                 <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
                   <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>🔋 Batería {SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh</span>
                   <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#30d158", marginTop: "0.2rem" }}>
-                    {semsTelemetry.data.batterySoc}%
+                    {liveTelemetry.batterySoc}%
                   </div>
                   <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                    {semsTelemetry.data.batteryPowerW > 50
-                      ? `Cargando ${(semsTelemetry.data.batteryPowerW / 1000).toFixed(2)} kW`
-                      : semsTelemetry.data.batteryPowerW < -50
-                      ? `Descargando ${(Math.abs(semsTelemetry.data.batteryPowerW) / 1000).toFixed(2)} kW`
+                    {liveTelemetry.batteryPowerW > 50
+                      ? `Cargando ${(liveTelemetry.batteryPowerW / 1000).toFixed(2)} kW`
+                      : liveTelemetry.batteryPowerW < -50
+                      ? `Descargando ${(Math.abs(liveTelemetry.batteryPowerW) / 1000).toFixed(2)} kW`
                       : "En reposo"}
                   </span>
                 </div>
@@ -2046,16 +2075,16 @@ export function EconomyModule({
                     style={{
                       fontSize: "1.35rem",
                       fontWeight: 800,
-                      color: semsTelemetry.data.gridPowerW < 0 ? "#30d158" : semsTelemetry.data.gridPowerW > 50 ? "var(--apple-orange)" : "var(--apple-text)",
+                      color: liveTelemetry.gridPowerW < 0 ? "#30d158" : liveTelemetry.gridPowerW > 50 ? "var(--apple-orange)" : "var(--apple-text)",
                       marginTop: "0.2rem",
                     }}
                   >
-                    {semsTelemetry.data.gridPowerW < 0
-                      ? `+${(Math.abs(semsTelemetry.data.gridPowerW) / 1000).toFixed(2)} kW`
-                      : `${(semsTelemetry.data.gridPowerW / 1000).toFixed(2)} kW`}
+                    {liveTelemetry.gridPowerW < 0
+                      ? `+${(Math.abs(liveTelemetry.gridPowerW) / 1000).toFixed(2)} kW`
+                      : `${(liveTelemetry.gridPowerW / 1000).toFixed(2)} kW`}
                   </div>
                   <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                    {semsTelemetry.data.gridPowerW < -30 ? "Vertiendo (0,07 €/kWh)" : semsTelemetry.data.gridPowerW > 30 ? "Comprando de red" : "Autoconsumo cero"}
+                    {liveTelemetry.gridPowerW < -30 ? "Vertiendo (0,07 €/kWh)" : liveTelemetry.gridPowerW > 30 ? "Comprando de red" : "Autoconsumo cero"}
                   </span>
                 </div>
               </div>
@@ -2096,6 +2125,233 @@ export function EconomyModule({
               </div>
               <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem", lineHeight: 1.45 }}>
                 {energyRecs.batteryStrategy.reason}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Control Domótico & Piloto Automático Solar (Fase 2 · Home Assistant) ── */}
+          <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
+                    🎛️ Control Domótico & Piloto Automático Solar
+                  </h3>
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      padding: "0.12rem 0.5rem",
+                      borderRadius: "var(--radius-full)",
+                      background: haSnapshot?.connected ? "rgba(48, 209, 88, 0.15)" : "rgba(10, 132, 255, 0.14)",
+                      color: haSnapshot?.connected ? "#30d158" : "var(--apple-blue)",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {haSnapshot?.connected
+                      ? "🟢 Home Assistant Conectado"
+                      : haSnapshot?.configured
+                      ? "🟠 HA sin conexión"
+                      : "⚙️ Listo para Mini PC (HA_URL + HA_TOKEN)"}
+                  </span>
+                </div>
+                <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.2rem" }}>
+                  Control local de inversor GoodWe, enchufes Wi-Fi (coche 10 A y radiadores), Cecotec Ready Warm y piscina climatizada
+                </p>
+              </div>
+
+              {/* Selector de modo GoodWe */}
+              <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                {(
+                  [
+                    { id: "general", label: "☀️ Autoconsumo" },
+                    { id: "eco_charge", label: "🌙 Carga Valle" },
+                    { id: "backup", label: "🛡️ Backup" },
+                  ] as { id: GoodWeMode; label: string }[]
+                ).map((m) => {
+                  const isActiveMode = (haSnapshot?.goodweMode || "").toLowerCase().includes(m.id.replace("_", " "));
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={!haSnapshot?.connected || isPending}
+                      onClick={() => {
+                        setDomoticFeedback(null);
+                        startTransition(async () => {
+                          try {
+                            const res = await setGoodWeModeAction(m.id);
+                            setDomoticFeedback(`✅ ${res.message}`);
+                          } catch (err) {
+                            setDomoticFeedback(`⚠️ ${err instanceof Error ? err.message : "Error cambiando modo GoodWe"}`);
+                          }
+                        });
+                      }}
+                      style={{
+                        padding: "0.3rem 0.65rem",
+                        borderRadius: "var(--radius-full)",
+                        fontSize: "0.73rem",
+                        fontWeight: 600,
+                        background: isActiveMode ? "var(--apple-blue)" : "rgba(255,255,255,0.05)",
+                        color: isActiveMode ? "#fff" : "var(--apple-text-secondary)",
+                        border: "1px solid var(--apple-border)",
+                        cursor: haSnapshot?.connected ? "pointer" : "not-allowed",
+                        opacity: haSnapshot?.connected ? 1 : 0.6,
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {domoticFeedback && (
+              <div
+                style={{
+                  marginBottom: "0.85rem",
+                  padding: "0.6rem 0.85rem",
+                  borderRadius: "var(--radius-md)",
+                  background: "rgba(10, 132, 255, 0.1)",
+                  border: "1px solid rgba(10, 132, 255, 0.3)",
+                  fontSize: "0.76rem",
+                  color: "var(--apple-text)",
+                }}
+              >
+                {domoticFeedback}
+              </div>
+            )}
+
+            {/* Grid de 6 dispositivos domóticos */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
+              {(haSnapshot?.devices ?? []).map((dev) => (
+                <div
+                  key={dev.id}
+                  style={{
+                    padding: "0.85rem",
+                    borderRadius: "var(--radius-md)",
+                    background: "var(--apple-surface-secondary)",
+                    border: dev.isOn ? "1px solid rgba(48, 209, 88, 0.45)" : "1px solid var(--apple-border)",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    gap: "0.55rem",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                    <div>
+                      <div style={{ fontSize: "0.84rem", fontWeight: 700, color: "var(--apple-text)" }}>
+                        {dev.icon} {dev.name}
+                      </div>
+                      <div style={{ fontSize: "0.7rem", color: "var(--apple-text-tertiary)", marginTop: "0.15rem" }}>
+                        {dev.subtitle}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!haSnapshot?.connected || !dev.available || isPending}
+                      onClick={() => {
+                        setDomoticFeedback(null);
+                        startTransition(async () => {
+                          try {
+                            const res = await toggleDomoticDeviceAction(dev.id as DomoticDeviceId, !dev.isOn);
+                            setDomoticFeedback(`✅ ${res.message}`);
+                          } catch (err) {
+                            setDomoticFeedback(`⚠️ ${err instanceof Error ? err.message : "Error controlando dispositivo"}`);
+                          }
+                        });
+                      }}
+                      style={{
+                        padding: "0.25rem 0.65rem",
+                        borderRadius: "var(--radius-full)",
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                        border: "none",
+                        background: dev.isOn ? "#30d158" : "rgba(255,255,255,0.08)",
+                        color: dev.isOn ? "#000" : "var(--apple-text-secondary)",
+                        cursor: haSnapshot?.connected && dev.available ? "pointer" : "not-allowed",
+                        opacity: haSnapshot?.connected && dev.available ? 1 : 0.55,
+                      }}
+                    >
+                      {dev.isOn ? "ON" : "OFF"}
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.72rem", color: "var(--apple-text-secondary)" }}>
+                    <span>
+                      {dev.powerW !== null
+                        ? `⚡ ${dev.powerW} W`
+                        : dev.temperatureC != null
+                        ? `🌡️ ${dev.temperatureC}°C${dev.targetTempC != null ? ` → ${dev.targetTempC}°C` : ""}`
+                        : dev.available
+                        ? "Listo"
+                        : "Sin vincular"}
+                    </span>
+                    <code style={{ fontSize: "0.65rem", color: "var(--apple-text-tertiary)" }}>{dev.entityId}</code>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Reglas guardables de Piloto Automático Solar */}
+            <div
+              style={{
+                padding: "0.9rem 1rem",
+                borderRadius: "var(--radius-md)",
+                background: "rgba(255,255,255,0.02)",
+                border: "1px solid var(--apple-border)",
+              }}
+            >
+              <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--apple-text)", marginBottom: "0.6rem" }}>
+                🤖 Reglas de Optimización Automática (guardadas en BD)
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "0.55rem", fontSize: "0.76rem" }}>
+                {(
+                  [
+                    {
+                      key: "autoSurplusRadiators",
+                      label: `Encender radiadores Wi-Fi solo con excedente > ${autoCfg.surplusThresholdW} W`,
+                    },
+                    {
+                      key: "autoNightBatteryCharge",
+                      label: "Programar carga batería en Valle P3 si mañana < 10 kWh",
+                    },
+                    {
+                      key: "protectValleyPowerLimit",
+                      label: `Proteger potencia nocturna P2 (3,3 kW · coche máx. ${autoCfg.evMaxAmps} A)`,
+                    },
+                    {
+                      key: "poolInterlockEnabled",
+                      label: "Enclavamiento piscina (depuradora siempre activa con climatizador)",
+                    },
+                  ] as const
+                ).map((rule) => {
+                  const checked = Boolean(autoCfg[rule.key]);
+                  return (
+                    <label
+                      key={rule.key}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.5rem",
+                        cursor: "pointer",
+                        color: checked ? "var(--apple-text)" : "var(--apple-text-secondary)",
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isPending}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          setAutoCfg((prev) => ({ ...prev, [rule.key]: nextVal }));
+                          startTransition(async () => {
+                            await updateSolarAutomationConfigAction({ [rule.key]: nextVal });
+                          });
+                        }}
+                      />
+                      <span>{rule.label}</span>
+                    </label>
+                  );
+                })}
               </div>
             </div>
           </div>

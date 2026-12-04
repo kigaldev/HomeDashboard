@@ -2255,3 +2255,48 @@ export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvo
     })
     .filter((m) => m.income > 0 || m.expenses > 0);
 }
+
+// ── Configuración de Piloto Automático Solar & Domótica ─────
+export type SolarAutomationConfig = {
+  autoSurplusRadiators: boolean;
+  surplusThresholdW: number;
+  autoNightBatteryCharge: boolean;
+  protectValleyPowerLimit: boolean;
+  evMaxAmps: number;
+  poolInterlockEnabled: boolean;
+};
+
+export const DEFAULT_SOLAR_AUTOMATION_CONFIG: SolarAutomationConfig = {
+  autoSurplusRadiators: true,
+  surplusThresholdW: 1500,
+  autoNightBatteryCharge: true,
+  protectValleyPowerLimit: true,
+  evMaxAmps: 10,
+  poolInterlockEnabled: true,
+};
+
+export async function getSolarAutomationConfig(): Promise<SolarAutomationConfig> {
+  try {
+    const [row] = await q<{ value: string }>(
+      "select value from settings where key = 'solar_automation_config' limit 1",
+    );
+    if (!row?.value) return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG };
+    const parsed = JSON.parse(row.value) as Partial<SolarAutomationConfig>;
+    return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG, ...parsed };
+  } catch {
+    return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG };
+  }
+}
+
+export async function saveSolarAutomationConfig(
+  patch: Partial<SolarAutomationConfig>,
+): Promise<SolarAutomationConfig> {
+  const current = await getSolarAutomationConfig();
+  const next: SolarAutomationConfig = { ...current, ...patch };
+  await q(
+    `insert into settings (key, value) values ('solar_automation_config', $1)
+     on conflict (key) do update set value = excluded.value`,
+    [JSON.stringify(next)],
+  );
+  return next;
+}

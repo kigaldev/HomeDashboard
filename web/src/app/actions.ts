@@ -854,5 +854,38 @@ export async function searchYoutubeAction(query: string) {
   return await searchYoutubeVideos(query);
 }
 
+// ── Control Domótico & Piloto Automático Solar (Fase 2) ───────────
+export async function toggleDomoticDeviceAction(
+  deviceId: import("@/lib/homeAssistant").DomoticDeviceId,
+  turnOn: boolean,
+) {
+  const [{ toggleDomoticDevice }, { getSolarAutomationConfig }] = await Promise.all([
+    import("@/lib/homeAssistant"),
+    import("@/lib/repo"),
+  ]);
+  const cfg = await getSolarAutomationConfig();
+  const res = await toggleDomoticDevice(deviceId, turnOn, {
+    poolInterlockEnabled: cfg.poolInterlockEnabled,
+  });
+  revalidatePath("/");
+  return res;
+}
+
+export async function setGoodWeModeAction(mode: import("@/lib/homeAssistant").GoodWeMode) {
+  const { setGoodWeOperationMode } = await import("@/lib/homeAssistant");
+  const res = await setGoodWeOperationMode(mode);
+  revalidatePath("/");
+  return res;
+}
+
+export async function updateSolarAutomationConfigAction(
+  patch: Partial<import("@/lib/repo").SolarAutomationConfig>,
+) {
+  const { saveSolarAutomationConfig } = await import("@/lib/repo");
+  const next = await saveSolarAutomationConfig(patch);
+  revalidatePath("/");
+  return { success: true, config: next };
+}
+
 
 
