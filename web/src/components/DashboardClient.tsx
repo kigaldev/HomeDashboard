@@ -22,6 +22,9 @@ import { SettingsModal } from "./SettingsModal";
 import { ProfileLoginModal } from "./ProfileLoginModal";
 import type { NewsItem } from "@/lib/news";
 import type { CommuteTraffic } from "@/lib/traffic";
+import type { SolarForecast } from "@/lib/solarForecast";
+import type { SemsResult } from "@/lib/sems";
+import type { OctopusResult } from "@/lib/octopus";
 import {
   IconHome,
   IconCart,
@@ -120,6 +123,9 @@ export function DashboardClient({
   incomeEvolution = [],
   news = { espana: [], cyl: [] },
   traffic = null,
+  solarForecast = null,
+  semsTelemetry = null,
+  octopusSnapshot = null,
   dbStatus,
 }: {
   members: Member[];
@@ -156,6 +162,9 @@ export function DashboardClient({
   incomeEvolution?: MonthlyEvolutionItem[];
   news?: { espana: NewsItem[]; cyl: NewsItem[] };
   traffic?: CommuteTraffic | null;
+  solarForecast?: SolarForecast | null;
+  semsTelemetry?: SemsResult | null;
+  octopusSnapshot?: OctopusResult | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
   const router = useRouter();
@@ -467,6 +476,9 @@ export function DashboardClient({
               monthlyIncomes={monthlyIncomes}
               incomeEvolution={incomeEvolution}
               members={members}
+              solarForecast={solarForecast}
+              semsTelemetry={semsTelemetry}
+              octopusSnapshot={octopusSnapshot}
               dbStatus={dbStatus}
             />
           </div>

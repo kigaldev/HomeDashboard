@@ -25,3 +25,7 @@ export const ExpenseBreakdownEvolutionChart = dynamic(
   () => import("./Charts").then((m) => m.ExpenseBreakdownEvolutionChart),
   { ssr: false, loading: Placeholder },
 );
+export const SolarForecastChart = dynamic(
+  () => import("./Charts").then((m) => m.SolarForecastChart),
+  { ssr: false, loading: Placeholder },
+);

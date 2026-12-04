@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -15,6 +17,7 @@ import {
   YAxis,
 } from "recharts";
 import type { MonthlyEvolutionItem } from "@/lib/repo";
+import type { SolarHourPoint } from "@/lib/solarForecast";
 
 // Mismos acentos que las variables --apple-* de globals.css
 // (los atributos SVG de Recharts no resuelven var() de forma fiable).
@@ -298,6 +301,50 @@ export function ExpenseBreakdownEvolutionChart({
             cursor={onSelectMonth ? "pointer" : "default"}
           />
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function SolarForecastChart({
+  data,
+}: {
+  data: SolarHourPoint[];
+}) {
+  return (
+    <div style={{ width: "100%", height: 220 }} role="img" aria-label="Previsión horaria de producción solar">
+      <ResponsiveContainer>
+        <AreaChart data={data} margin={{ top: 14, right: 12, left: -12, bottom: 0 }}>
+          <defs>
+            <linearGradient id="solarAreaFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#ff9f0a" stopOpacity={0.55} />
+              <stop offset="95%" stopColor="#ff9f0a" stopOpacity={0.04} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.07)" />
+          <XAxis dataKey="hour" tick={tickStyle} axisLine={false} tickLine={false} interval={2} />
+          <YAxis
+            tick={tickStyle}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v: number) => `${Number(v).toFixed(1)}kW`}
+          />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            formatter={(value: unknown) => [`${Number(value).toFixed(2)} kW`, "Producción estimada"]}
+            labelFormatter={(label: unknown, payload: readonly { payload?: SolarHourPoint }[]) => {
+              const pt = payload?.[0]?.payload;
+              return pt ? `${String(label)} · ${pt.gtiWm2} W/m² · ${pt.cloudCover}% nubes` : String(label);
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="kw"
+            stroke="#ff9f0a"
+            strokeWidth={2.5}
+            fill="url(#solarAreaFill)"
+          />
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );

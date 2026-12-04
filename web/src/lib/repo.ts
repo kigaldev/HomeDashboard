@@ -1764,25 +1764,33 @@ export async function getEnergyContracts(): Promise<EnergyContract[]> {
     console.warn("[repo] getEnergyContracts error, returning defaults:", err);
   }
 
-  // Fallback por defecto adaptado a Naturgy Tarifa Por Uso
+  // Fallback por defecto adaptado a Octopus Energy — Octopus Solar (2.0TD + Excedentes 0,07 €)
   return [
     {
       id: 1,
       service: "electricity",
-      provider: "Naturgy",
-      tariff_name: "Tarifa Por Uso Luz",
+      provider: "Octopus Energy",
+      tariff_name: "Octopus Solar",
       access_toll: "2.0TD",
-      energy_price_kwh: 0.1230,
-      power_p1_kw: 0.1230,
-      power_p2_kw: 0.0615,
+      energy_price_kwh: 0.177,
+      power_p1_kw: 0.12,
+      power_p2_kw: 0.12,
       fixed_monthly_price: null,
-      contract_date: new Date().toISOString().slice(0, 10),
+      contract_date: "2026-12-05",
       active: true,
-      notes: "Precio fijo de energía 24h. Potencia P1 (Punta: 08:00-00:00) y P2 (Valle: 00:00-08:00 y fines de semana). Carga de VE recomendada en P2.",
+      notes: "Octopus Solar 2.0TD: P1 Punta 0,244 €/kWh · P2 Llano 0,177 €/kWh · P3 Valle 0,146 €/kWh · Excedentes 0,070 €/kWh (Solar Wallet máx. 1.000 kWh/mes). Potencia contratada P1 5,1 kW / P2 3,3 kW. Planta: 11x540W (5,94 kWp Sureste) + GoodWe GW8K-EHA-G20 + Batería 8,3 kWh.",
       metadata: {
-        ev_recommended_hours: "00:00 - 07:30",
-        appliances_avoid_hours: ["13:30-15:00", "20:30-22:30"],
-        battery_kwh_standard: 50,
+        price_p1: 0.244,
+        price_p2: 0.177,
+        price_p3: 0.146,
+        surplus_price_kwh: 0.07,
+        contracted_power_p1_kw: 5.1,
+        contracted_power_p2_kw: 3.3,
+        solar_wallet_max_kwh: 1000,
+        peak_kwp: 5.94,
+        battery_kwh: 8.3,
+        inverter_model: "GoodWe GW8K-EHA-G20",
+        battery_model: "GoodWe GW8.3-BAT-D-G20",
       },
       updated_at: new Date().toISOString(),
     },

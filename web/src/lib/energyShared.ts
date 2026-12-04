@@ -1,11 +1,50 @@
 import type { EnergyContract } from "./repo";
 import type { DayWeather } from "./weather";
 
+export const SOLAR_PLANT_CONFIG = {
+  panelsCount: 11,
+  panelWatts: 540,
+  peakKw: 5.94,
+  inverterModel: "GoodWe GW8K-EHA-G20",
+  inverterMaxKw: 8.0,
+  batteryModel: "GoodWe GW8.3-BAT-D-G20",
+  batteryCapacityKwh: 8.3,
+  tiltDeg: 28,
+  azimuthDeg: -45, // Sureste
+  systemEfficiency: 0.82,
+} as const;
+
+export const OCTOPUS_SOLAR_DEFAULTS = {
+  provider: "Octopus Energy",
+  tariffName: "Octopus Solar",
+  accessToll: "2.0TD",
+  priceP1: 0.244,
+  priceP2: 0.177,
+  priceP3: 0.146,
+  surplusPrice: 0.07,
+  powerP1Kw: 5.1,
+  powerP2Kw: 3.3,
+  powerPriceP1: 0.12,
+  powerPriceP2: 0.12,
+  solarWalletMaxKwh: 1000,
+} as const;
+
+export type LiveSolarInput = {
+  pvPowerW: number;
+  houseLoadW: number;
+  batterySoc: number;
+  batteryPowerW?: number;
+  gridPowerW: number; // positivo = importando de red, negativo = exportando a red
+  forecastTomorrowKwh?: number | null;
+};
+
 export type PeriodInfo = {
-  period: "P1" | "P2";
-  name: "Punta" | "Valle";
+  period: "P1" | "P2" | "P3";
+  powerPeriod: "P1" | "P2";
+  name: "Punta" | "Llano" | "Valle";
   isWeekend: boolean;
   hour: number;
+  priceKwh: number;
   description: string;
 };
 
@@ -15,19 +54,67 @@ export type DeviceRecommendation = {
   icon: string;
   status: "optimal" | "recommended" | "avoid" | "wait";
   statusLabel: string;
-  statusColor: string; // Hex color for Apple badges
+  statusColor: string;
   bestHours: string;
   tip: string;
   estimatedCost: string;
 };
 
+export type BatteryStrategy = {
+  shouldChargeTonight: boolean;
+  targetSoc: number;
+  maxChargePowerKw: number;
+  title: string;
+  reason: string;
+  estimatedSavingPerKwh: number;
+};
+
+export type TariffPrices = {
+  p1: number;
+  p2: number;
+  p3: number;
+  surplus: number;
+  powerP1Kw: number;
+  powerP2Kw: number;
+  powerPriceP1: number;
+  powerPriceP2: number;
+  solarWalletMaxKwh: number;
+};
+
+export function extractTariffPrices(contract: EnergyContract | null): TariffPrices {
+  const meta = (contract?.metadata ?? {}) as Record<string, unknown>;
+  const num = (val: unknown, fallback: number): number =>
+    typeof val === "number" && Number.isFinite(val) ? val : fallback;
+
+  const fallbackBase = contract?.energy_price_kwh ?? OCTOPUS_SOLAR_DEFAULTS.priceP2;
+
+  return {
+    p1: num(meta.price_p1, contract ? Math.max(fallbackBase, OCTOPUS_SOLAR_DEFAULTS.priceP1) : OCTOPUS_SOLAR_DEFAULTS.priceP1),
+    p2: num(meta.price_p2, contract ? fallbackBase : OCTOPUS_SOLAR_DEFAULTS.priceP2),
+    p3: num(meta.price_p3, OCTOPUS_SOLAR_DEFAULTS.priceP3),
+    surplus: num(meta.surplus_price_kwh, OCTOPUS_SOLAR_DEFAULTS.surplusPrice),
+    powerP1Kw: num(meta.contracted_power_p1_kw, OCTOPUS_SOLAR_DEFAULTS.powerP1Kw),
+    powerP2Kw: num(meta.contracted_power_p2_kw, OCTOPUS_SOLAR_DEFAULTS.powerP2Kw),
+    powerPriceP1: contract?.power_p1_kw ?? OCTOPUS_SOLAR_DEFAULTS.powerPriceP1,
+    powerPriceP2: contract?.power_p2_kw ?? OCTOPUS_SOLAR_DEFAULTS.powerPriceP2,
+    solarWalletMaxKwh: num(meta.solar_wallet_max_kwh, OCTOPUS_SOLAR_DEFAULTS.solarWalletMaxKwh),
+  };
+}
+
 /**
- * Determina el periodo horario oficial regulado (2.0TD) según la hora local de España peninsular.
- * P2 (Valle): Lunes a Viernes 00:00 a 08:00, y Sábados, Domingos y festivos 24 horas.
- * P1 (Punta): Lunes a Viernes 08:00 a 24:00.
+ * Determina el periodo horario oficial 2.0TD de Octopus Solar en España peninsular (Europe/Madrid).
+ * - P3 Valle (Potencia P2): Fines de semana 24h y L-V de 00:00 a 07:59.
+ * - P1 Punta (Potencia P1): L-V de 10:00 a 13:59 y de 18:00 a 21:59.
+ * - P2 Llano (Potencia P1): L-V de 08:00 a 09:59, de 14:00 a 17:59 y de 22:00 a 23:59.
  */
-export function getCurrentPeriodInfo(now: Date = new Date()): PeriodInfo {
-  // Ajustar a hora española (Madrid)
+export function getCurrentPeriodInfo(
+  now: Date = new Date(),
+  prices?: { p1?: number; p2?: number; p3?: number },
+): PeriodInfo {
+  const p1 = prices?.p1 ?? OCTOPUS_SOLAR_DEFAULTS.priceP1;
+  const p2 = prices?.p2 ?? OCTOPUS_SOLAR_DEFAULTS.priceP2;
+  const p3 = prices?.p3 ?? OCTOPUS_SOLAR_DEFAULTS.priceP3;
+
   const spainTimeStr = now.toLocaleString("en-US", { timeZone: "Europe/Madrid" });
   const d = new Date(spainTimeStr);
   const dayOfWeek = d.getDay(); // 0 domingo, 6 sábado
@@ -37,143 +124,238 @@ export function getCurrentPeriodInfo(now: Date = new Date()): PeriodInfo {
 
   if (isWeekend) {
     return {
-      period: "P2",
+      period: "P3",
+      powerPeriod: "P2",
       name: "Valle",
       isWeekend: true,
       hour,
-      description: "Fin de semana (24h Valle): Potencia económica y máxima holgura para electrodomésticos y coche.",
+      priceKwh: p3,
+      description: `Fin de semana (24h Valle P3 a ${p3.toFixed(3)} €/kWh): potencia contratada ${OCTOPUS_SOLAR_DEFAULTS.powerP2Kw} kW.`,
     };
   }
 
   if (hour >= 0 && hour < 8) {
     return {
-      period: "P2",
+      period: "P3",
+      powerPeriod: "P2",
       name: "Valle",
       isWeekend: false,
       hour,
-      description: "Horario nocturno Valle (00:00 a 08:00): Potencia contratada reducida al 50% de coste.",
+      priceKwh: p3,
+      description: `Horario Valle P3 (00:00–08:00) a ${p3.toFixed(3)} €/kWh. Ojo: potencia nocturna contratada de ${OCTOPUS_SOLAR_DEFAULTS.powerP2Kw} kW.`,
+    };
+  }
+
+  if ((hour >= 10 && hour < 14) || (hour >= 18 && hour < 22)) {
+    return {
+      period: "P1",
+      powerPeriod: "P1",
+      name: "Punta",
+      isWeekend: false,
+      hour,
+      priceKwh: p1,
+      description: `Horario Punta P1 (${hour < 14 ? "10:00–14:00" : "18:00–22:00"}) a ${p1.toFixed(3)} €/kWh: prioriza autoconsumo solar o batería.`,
     };
   }
 
   return {
-    period: "P1",
-    name: "Punta",
+    period: "P2",
+    powerPeriod: "P1",
+    name: "Llano",
     isWeekend: false,
     hour,
-    description: "Horario diurno Punta (08:00 a 24:00): Precio de energía fijo en Naturgy, pero evita simultaneidad de potencias.",
+    priceKwh: p2,
+    description: `Horario Llano P2 a ${p2.toFixed(3)} €/kWh (potencia contratada ${OCTOPUS_SOLAR_DEFAULTS.powerP1Kw} kW).`,
   };
 }
 
 /**
- * Genera las recomendaciones de consumo según las tarifas de Naturgy y la meteorología de hoy.
+ * Genera recomendaciones de consumo y estrategia de batería combinando Octopus Solar 2.0TD,
+ * meteorología de Salamanca y telemetría/previsión solar.
  */
 export function getEnergyRecommendations(
   contracts: EnergyContract[],
   todayWeather: DayWeather | null = null,
   now: Date = new Date(),
+  liveSolar?: LiveSolarInput | null,
 ): {
   periodInfo: PeriodInfo;
   electricityContract: EnergyContract | null;
   gasContract: EnergyContract | null;
+  tariffPrices: TariffPrices;
   ev: DeviceRecommendation;
   washer: DeviceRecommendation;
   dishwasher: DeviceRecommendation;
   heating: DeviceRecommendation;
+  batteryStrategy: BatteryStrategy;
   generalSummary: string;
 } {
-  const periodInfo = getCurrentPeriodInfo(now);
   const electricity = contracts.find((c) => c.service === "electricity" && c.active) ?? contracts[0] ?? null;
   const gas = contracts.find((c) => c.service === "gas" && c.active) ?? contracts[1] ?? null;
 
-  const elecPrice = electricity?.energy_price_kwh ?? 0.1230;
+  const tariffPrices = extractTariffPrices(electricity);
+  const periodInfo = getCurrentPeriodInfo(now, {
+    p1: tariffPrices.p1,
+    p2: tariffPrices.p2,
+    p3: tariffPrices.p3,
+  });
+
   const gasPrice = gas?.energy_price_kwh ?? 0.0899;
 
-  // 1. Recomendación Coche Eléctrico (EV)
-  const isEvOptimalNow = periodInfo.period === "P2";
-  const evCostFull = (50 * elecPrice).toFixed(2);
-  const evCostDaily = (20 * elecPrice).toFixed(2);
+  // Excedente neto en W si tenemos telemetría SEMS+ en vivo
+  const netExportW = liveSolar ? Math.max(0, -liveSolar.gridPowerW) : 0;
+  const surplusW = liveSolar
+    ? Math.max(netExportW, liveSolar.batterySoc >= 95 ? Math.max(0, liveSolar.pvPowerW - liveSolar.houseLoadW) : 0)
+    : 0;
+  const hasHighSurplus = surplusW >= 1800;
+  const hasModerateSurplus = surplusW >= 1000;
+  const isSolarMidday = periodInfo.hour >= 11 && periodInfo.hour < 16;
+  const isSunnyWeather = todayWeather ? todayWeather.code <= 2 : false;
+  const isValley = periodInfo.period === "P3";
+  const isPeak = periodInfo.period === "P1";
+
+  // 1. Coche Eléctrico (EV)
+  const evCostSolar = (20 * tariffPrices.surplus).toFixed(2);
+  const evCostValley = (20 * tariffPrices.p3).toFixed(2);
+  const evFullValley = (50 * tariffPrices.p3).toFixed(2);
+  const evOptimal = hasHighSurplus || isValley;
 
   const ev: DeviceRecommendation = {
     device: "ev",
     title: "Coche Eléctrico",
     icon: "🚗",
-    status: isEvOptimalNow ? "optimal" : "wait",
-    statusLabel: isEvOptimalNow ? "Momento Óptimo" : "Esperar a las 00:00",
-    statusColor: isEvOptimalNow ? "#34c759" : "#ff9500",
-    bestHours: "00:00 – 07:30 (y fines de semana 24h)",
-    tip: isEvOptimalNow
-      ? "Estás en franja Valle P2. La potencia es un 50% más barata y no interfiere con electrodomésticos de la casa."
-      : "Con tu Tarifa Por Uso el kWh es plano las 24h, pero cargar de noche (P2) evita contratar exceso de potencia y disparos de ICP al cocinar.",
-    estimatedCost: `~${evCostDaily} € recarga diaria (20 kWh) · ~${evCostFull} € carga completa (50 kWh)`,
+    status: evOptimal ? "optimal" : isSolarMidday && isSunnyWeather ? "recommended" : "wait",
+    statusLabel: hasHighSurplus
+      ? `Excedente solar (${(surplusW / 1000).toFixed(1)} kW)`
+      : isValley
+      ? "Valle P3 activo"
+      : isSolarMidday && isSunnyWeather
+      ? "Ventana solar Sureste"
+      : "Esperar a solar o Valle (00:00)",
+    statusColor: evOptimal ? "#34c759" : isSolarMidday && isSunnyWeather ? "#0071e3" : "#ff9500",
+    bestHours: "11:30–15:30 (excedentes) o 00:00–07:59 (Valle P3)",
+    tip: hasHighSurplus
+      ? `Tienes ${(surplusW / 1000).toFixed(1)} kW de excedente: cargar ahora cuesta solo ${tariffPrices.surplus.toFixed(2)} €/kWh (coste de oportunidad).`
+      : isValley
+      ? `Tramo Valle P3 (${tariffPrices.p3.toFixed(3)} €/kWh). Ojo: tu potencia nocturna P2 es de ${tariffPrices.powerP2Kw} kW; no cargues el coche y la batería de casa desde la red a la vez.`
+      : `Evita cargar de red en Punta (${tariffPrices.p1.toFixed(3)} €/kWh). En enchufe Schuko limita el cargador portátil a 8–10 A (1,8–2,3 kW) para no sobrepasar ${tariffPrices.powerP2Kw} kW ni recalentar.`,
+    estimatedCost: `~${evCostSolar} € con excedentes (20 kWh) · ~${evCostValley} € en Valle · ~${evFullValley} € carga 50 kWh Valle`,
   };
 
-  // 2. Recomendación Lavadora / Secadora
-  const isMealPrepTime = (periodInfo.hour >= 13 && periodInfo.hour < 15) || (periodInfo.hour >= 20 && periodInfo.hour < 22);
-  const washerCost = (1.5 * elecPrice).toFixed(2);
+  // 2. Lavadora / Secadora
+  const washerOptimal = hasModerateSurplus || (isSolarMidday && !isPeak) || isValley;
+  const washerCostSolar = (1.5 * tariffPrices.surplus).toFixed(2);
+  const washerCostValley = (1.5 * tariffPrices.p3).toFixed(2);
 
   const washer: DeviceRecommendation = {
     device: "washer",
     title: "Lavadora / Secadora",
     icon: "🧺",
-    status: isMealPrepTime ? "avoid" : "optimal",
-    statusLabel: isMealPrepTime ? "Evitar por potencia" : "Horario despejado",
-    statusColor: isMealPrepTime ? "#ff3b30" : "#34c759",
-    bestHours: "10:00–12:30, 15:30–19:30 o noche (00:00–08:00)",
-    tip: isMealPrepTime
-      ? "Hora de comidas/cenas: Evita poner la lavadora a la vez que el horno o la vitrocerámica para no sobrepasar la potencia."
-      : "Al tener precio fijo 24h, cualquier hora fuera de comidas es perfecta. Lava a 30°C o en modo ECO para ahorrar hasta 50% de kWh.",
-    estimatedCost: `~${washerCost} € por colada (1,5 kWh)`,
+    status: hasModerateSurplus || isValley ? "optimal" : isPeak && !isSolarMidday ? "avoid" : "recommended",
+    statusLabel: hasModerateSurplus
+      ? "Excedente solar disponible"
+      : isValley
+      ? "Valle P3 económico"
+      : isPeak && !isSolarMidday
+      ? "Evitar Punta P1"
+      : "Apto con sol / Llano",
+    statusColor: hasModerateSurplus || isValley ? "#34c759" : isPeak && !isSolarMidday ? "#ff3b30" : "#0071e3",
+    bestHours: "11:30–15:30 (sol Sureste) o 00:00–08:00 (Valle P3)",
+    tip: hasModerateSurplus
+      ? "Aprovecha los excedentes de tus 11 placas ahora antes de verterlos a 0,07 €/kWh."
+      : isPeak && !isSolarMidday
+      ? `Estás en Punta (${tariffPrices.p1.toFixed(3)} €/kWh). Si la batería está baja, pospón a las 14:00 (Llano) o fin de semana.`
+      : "Prioriza las horas centrales de sol (tejado Sureste rinde fuerte desde las 10:30-11:00) o programas en Valle P3.",
+    estimatedCost: `~${washerCostSolar} € con sol · ~${washerCostValley} € en Valle (1,5 kWh)`,
   };
 
-  // 3. Recomendación Lavavajillas
-  const dishwasherCost = (1.2 * elecPrice).toFixed(2);
+  // 3. Lavavajillas
+  const dishwasherCostSolar = (1.2 * tariffPrices.surplus).toFixed(2);
+  const dishwasherCostValley = (1.2 * tariffPrices.p3).toFixed(2);
+  const dishwasherOptimal = hasModerateSurplus || isValley;
+
   const dishwasher: DeviceRecommendation = {
     device: "dishwasher",
     title: "Lavavajillas",
     icon: "🍽️",
-    status: isEvOptimalNow ? "optimal" : isMealPrepTime ? "avoid" : "recommended",
-    statusLabel: isEvOptimalNow ? "Ideal ahora (Valle)" : isMealPrepTime ? "Evitar simultaneidad" : "Aceptable",
-    statusColor: isEvOptimalNow ? "#34c759" : isMealPrepTime ? "#ff3b30" : "#0071e3",
-    bestHours: "Programar por la noche (00:00–08:00) o mañanas",
-    tip: "Programarlo para la madrugada tras la cena es lo más cómodo. Limpia y desinfecta a coste fijo sin ruidos.",
-    estimatedCost: `~${dishwasherCost} € por ciclo ECO (1,2 kWh)`,
+    status: dishwasherOptimal ? "optimal" : isPeak ? "avoid" : "recommended",
+    statusLabel: hasModerateSurplus ? "Ideal ahora (Solar)" : isValley ? "Ideal (Valle P3)" : isPeak ? "Evitar Punta P1" : "Llano P2 aceptable",
+    statusColor: dishwasherOptimal ? "#34c759" : isPeak ? "#ff3b30" : "#0071e3",
+    bestHours: "12:00–15:30 (excedentes) o 00:00–08:00 (Valle P3)",
+    tip: "Si hay sol tras comer, ponlo a las 14:30 con excedentes; si no, prográmalo a las 00:30 en Valle P3.",
+    estimatedCost: `~${dishwasherCostSolar} € con sol · ~${dishwasherCostValley} € en Valle (1,2 kWh)`,
   };
 
-  // 4. Recomendación Calefacción Gas (adaptada a Salamanca)
+  // 4. Calefacción: Radiadores Eléctricos (solo excedente) vs Caldera de Gas
   const tMin = todayWeather?.tMin ?? 5;
-  const isColdSalamanca = tMin <= 4;
+  const gasThermalKwhCost = gasPrice / 0.9; // ~0,10 €/kWh térmico con rendimiento 90%
   const boilerCostPerHour = (9 * gasPrice).toFixed(2);
+  const electricSurplusCostPerHour = (1.5 * tariffPrices.surplus).toFixed(2);
+  const useElectricRadiators = hasHighSurplus || (isSolarMidday && isSunnyWeather && (!liveSolar || liveSolar.batterySoc >= 85));
 
   const heating: DeviceRecommendation = {
     device: "heating",
-    title: "Calefacción de Gas",
-    icon: "♨️",
-    status: "recommended",
-    statusLabel: isColdSalamanca ? "Modo Confort Salamanca" : "Modo Eficiente",
-    statusColor: "#ff9500",
-    bestHours: "Consigna diurna 20°C · Nocturna 17,5°C",
-    tip: isColdSalamanca
-      ? `Mínima prevista de ${tMin}°C: No apagues del todo los radiadores. Mantener 17,5°C nocturna gasta menos gas que recuperar 4 grados en paredes frías. Ventila de 13:00 a 15:00 con sol.`
-      : "El precio de gas de Naturgy es fijo las 24h. Mantén el termostato a 20°C mientras estéis despiertos y abre 10 min a mediodía para renovar el aire.",
-    estimatedCost: `~${boilerCostPerHour} €/hora caldera activa (~9 kWh)`,
+    title: "Calefacción (Gas vs Radiadores)",
+    icon: useElectricRadiators ? "☀️" : "♨️",
+    status: useElectricRadiators ? "optimal" : "recommended",
+    statusLabel: useElectricRadiators ? "Usar radiadores con sol" : "Priorizar Gas Natural",
+    statusColor: useElectricRadiators ? "#34c759" : "#ff9500",
+    bestHours: "Radiadores Wi-Fi: 11:30–15:30 con excedentes · Gas: resto del día",
+    tip: useElectricRadiators
+      ? `Con excedente solar (${tariffPrices.surplus.toFixed(2)} €/kWh) los 3 radiadores eléctricos salen un ~30% más baratos que el gas (~${gasThermalKwhCost.toFixed(3)} €/kWh térmico). Apágalos al caer la tarde para no vaciar los 8,3 kWh de batería.`
+      : `Sin excedentes solares, el gas (${gasThermalKwhCost.toFixed(3)} €/kWh térmico) es más barato que comprar luz (${tariffPrices.p3.toFixed(3)}–${tariffPrices.p1.toFixed(3)} €/kWh) o gastar batería. Mantén ${tMin <= 4 ? "20°C día / 17,5°C noche" : "20°C confort"}.`,
+    estimatedCost: `Radiador 1,5 kW con sol: ${electricSurplusCostPerHour} €/h · Caldera gas: ~${boilerCostPerHour} €/h`,
   };
 
-  const generalSummary = periodInfo.isWeekend
-    ? "🎉 Fin de semana: toda la jornada está en franja Valle P2. Coche y electrodomésticos disfrutan de la máxima holgura de potencia."
-    : periodInfo.period === "P2"
-    ? "🌙 Horario Valle activo: momento perfecto para recargar el coche eléctrico y programar lavados nocturnos."
-    : isMealPrepTime
-    ? "⚠️ Franja de preparación de comidas: evita encender lavadora, secadora y coche a la vez que vitrocerámica u horno."
-    : "☀️ Día laborable: tarifa plana activa. Puedes usar electrodomésticos de forma escalonada con tranquilidad.";
+  // 5. Estrategia nocturna de batería GoodWe 8,3 kWh
+  const roundTripEfficiency = 0.88;
+  const effectiveNightChargeCost = tariffPrices.p3 / roundTripEfficiency; // ~0.166 €/kWh
+  const savingVsP1 = Number((tariffPrices.p1 - effectiveNightChargeCost).toFixed(3));
+  const tomorrowKwh = liveSolar?.forecastTomorrowKwh ?? null;
+  const shouldChargeTonight = tomorrowKwh !== null && tomorrowKwh < 10;
+
+  const batteryStrategy: BatteryStrategy = shouldChargeTonight
+    ? {
+        shouldChargeTonight: true,
+        targetSoc: tomorrowKwh! < 5 ? 90 : 75,
+        maxChargePowerKw: 2.2,
+        title: `Cargar batería esta noche en Valle P3 (al ${tomorrowKwh! < 5 ? 90 : 75}%)`,
+        reason: `Previsión baja mañana (${tomorrowKwh!.toFixed(1)} kWh). Cargar en P3 (${tariffPrices.p3.toFixed(3)} €/kWh → ~${effectiveNightChargeCost.toFixed(3)} €/kWh útil) ahorra ~${savingVsP1.toFixed(3)} €/kWh frente a Punta P1 (${tariffPrices.p1.toFixed(3)} €/kWh). Limitar a 2,2 kW por potencia P2 de ${tariffPrices.powerP2Kw} kW.`,
+        estimatedSavingPerKwh: savingVsP1,
+      }
+    : {
+        shouldChargeTonight: false,
+        targetSoc: 20,
+        maxChargePowerKw: 0,
+        title: tomorrowKwh !== null
+          ? `No cargar de red esta noche (mañana ${tomorrowKwh.toFixed(1)} kWh previstos)`
+          : "Modo Autoconsumo estándar (reserva mínima 15-20%)",
+        reason: tomorrowKwh !== null
+          ? `La producción solar prevista mañana (${tomorrowKwh.toFixed(1)} kWh) recargará la batería de 8,3 kWh gratis sin comprar energía en Valle.`
+          : `Conecta la previsión solar o SEMS+ para decidir automáticamente si cargar en Valle (${tariffPrices.p3.toFixed(3)} €/kWh) en días nublados.`,
+        estimatedSavingPerKwh: savingVsP1,
+      };
+
+  const generalSummary = hasHighSurplus
+    ? `☀️ Excedente solar activo (${(surplusW / 1000).toFixed(1)} kW): momento óptimo para radiadores Wi-Fi, lavadora o cargar el coche a ${tariffPrices.surplus.toFixed(2)} €/kWh.`
+    : periodInfo.isWeekend
+    ? `🎉 Fin de semana en Valle P3 (${tariffPrices.p3.toFixed(3)} €/kWh): potencia contratada ${tariffPrices.powerP2Kw} kW, evita simultanear cargas grandes.`
+    : isPeak
+    ? `⚡ Tramo Punta P1 (${tariffPrices.p1.toFixed(3)} €/kWh): evita consumos de red y deja que trabaje la batería de 8,3 kWh o las placas.`
+    : isValley
+    ? `🌙 Tramo Valle P3 (${tariffPrices.p3.toFixed(3)} €/kWh): buen momento para programar lavados o coche eléctrico (máx. ${tariffPrices.powerP2Kw} kW contratados).`
+    : `🌤️ Tramo Llano P2 (${tariffPrices.p2.toFixed(3)} €/kWh): aprovecha las horas de sol Sureste para electrodomésticos y radiadores.`;
 
   return {
     periodInfo,
     electricityContract: electricity,
     gasContract: gas,
+    tariffPrices,
     ev,
     washer,
     dishwasher,
     heating,
+    batteryStrategy,
     generalSummary,
   };
 }

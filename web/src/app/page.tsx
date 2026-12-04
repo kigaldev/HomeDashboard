@@ -30,6 +30,9 @@ import {
   syncFrequentStaples,
 } from "@/lib/repo";
 import { getWeather } from "@/lib/weather";
+import { getSolarForecast } from "@/lib/solarForecast";
+import { getSemsTelemetry } from "@/lib/sems";
+import { getOctopusSnapshot } from "@/lib/octopus";
 import { ensureDinnerPlans } from "@/lib/dinners";
 import { getLatestNews } from "@/lib/news";
 import { getSchoolCommuteTraffic } from "@/lib/traffic";
@@ -76,6 +79,9 @@ export default async function HomePage() {
     incomeEvolution,
     news,
     traffic,
+    solarForecast,
+    semsTelemetry,
+    octopusSnapshot,
   ] = await Promise.all([
     getMembers(),
     getWeather(),
@@ -103,6 +109,9 @@ export default async function HomePage() {
     getFinancialEvolution(6),
     getLatestNews(),
     getSchoolCommuteTraffic(),
+    getSolarForecast().catch(() => null),
+    getSemsTelemetry().catch(() => null),
+    getOctopusSnapshot().catch(() => null),
   ]);
 
   const currentMonthStr = getCurrentMonthStr();
@@ -177,6 +186,9 @@ export default async function HomePage() {
       incomeEvolution={incomeEvolution}
       news={news}
       traffic={traffic}
+      solarForecast={solarForecast}
+      semsTelemetry={semsTelemetry}
+      octopusSnapshot={octopusSnapshot}
       dbStatus={getDbStatus()}
     />
   );

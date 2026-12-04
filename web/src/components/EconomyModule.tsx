@@ -17,8 +17,11 @@ import type {
   Member,
 } from "@/lib/repo";
 import type { DayWeather } from "@/lib/weather";
+import type { SolarForecast } from "@/lib/solarForecast";
+import type { SemsResult } from "@/lib/sems";
+import type { OctopusResult } from "@/lib/octopus";
 import type { ReceiptReconciliationResult } from "@/lib/receiptShared";
-import { getEnergyRecommendations } from "@/lib/energyShared";
+import { getEnergyRecommendations, SOLAR_PLANT_CONFIG } from "@/lib/energyShared";
 import {
   processReceiptAction,
   processReceiptImageAction,
@@ -60,6 +63,7 @@ import {
   MonthCompareChart,
   MonthlyEvolutionChart,
   ExpenseBreakdownEvolutionChart,
+  SolarForecastChart,
 } from "./ChartsLazy";
 
 const MONTH_NAMES_FULL_ES = [
@@ -133,6 +137,9 @@ export function EconomyModule({
   monthlyIncomes = [],
   incomeEvolution = [],
   members = [],
+  solarForecast = null,
+  semsTelemetry = null,
+  octopusSnapshot = null,
   dbStatus,
 }: {
   receipts: Receipt[];
@@ -151,6 +158,9 @@ export function EconomyModule({
   monthlyIncomes?: MonthlyIncome[];
   incomeEvolution?: MonthlyEvolutionItem[];
   members?: Member[];
+  solarForecast?: SolarForecast | null;
+  semsTelemetry?: SemsResult | null;
+  octopusSnapshot?: OctopusResult | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
   const [activeTab, setActiveTab] = useState<"balance" | "incomes" | "energy" | "recurring" | "insurances" | "warranties" | "scan" | "perishables">("balance");
@@ -299,10 +309,32 @@ export function EconomyModule({
   const [isUploadingWarrantyDoc, setIsUploadingWarrantyDoc] = useState(false);
   const [viewingDoc, setViewingDoc] = useState<{ title: string; url: string } | null>(null);
 
-  const energyRecs = getEnergyRecommendations(energyContracts, todayWeather);
+  const energyRecs = getEnergyRecommendations(
+    energyContracts,
+    todayWeather,
+    new Date(),
+    semsTelemetry?.data
+      ? {
+          pvPowerW: semsTelemetry.data.pvPowerW,
+          houseLoadW: semsTelemetry.data.houseLoadW,
+          batterySoc: semsTelemetry.data.batterySoc,
+          batteryPowerW: semsTelemetry.data.batteryPowerW,
+          gridPowerW: semsTelemetry.data.gridPowerW,
+          forecastTomorrowKwh: solarForecast?.tomorrowTotalKwh ?? null,
+        }
+      : solarForecast
+      ? {
+          pvPowerW: 0,
+          houseLoadW: 0,
+          batterySoc: 50,
+          gridPowerW: 0,
+          forecastTomorrowKwh: solarForecast.tomorrowTotalKwh,
+        }
+      : null,
+  );
   const elecContract = energyRecs.electricityContract;
   const gasContract = energyRecs.gasContract;
-  const elecPrice = elecContract?.energy_price_kwh ?? 0.1230;
+  const elecPrice = energyRecs.periodInfo.priceKwh;
   const gasPrice = gasContract?.energy_price_kwh ?? 0.0899;
 
   // Cálculos de variación mensual (respecto al mes seleccionado)
@@ -721,7 +753,7 @@ export function EconomyModule({
             </div>
           </div>
 
-          {/* Suministros Naturgy */}
+          {/* Suministros & Energía (Octopus Solar + GoodWe) */}
           <div
             onClick={() => setActiveTab("energy")}
             style={{
@@ -732,21 +764,39 @@ export function EconomyModule({
               cursor: "pointer",
             }}
           >
-            <div style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
-              Suministros & Energía
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.35rem" }}>
+              <span style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
+                Energía & Solar
+              </span>
+              <span
+                style={{
+                  fontSize: "0.68rem",
+                  padding: "0.08rem 0.42rem",
+                  borderRadius: "var(--radius-full)",
+                  background: energyRecs.periodInfo.period === "P3" ? "rgba(48, 209, 88, 0.16)" : energyRecs.periodInfo.period === "P1" ? "rgba(255, 69, 58, 0.16)" : "rgba(255, 159, 10, 0.16)",
+                  color: energyRecs.periodInfo.period === "P3" ? "#30d158" : energyRecs.periodInfo.period === "P1" ? "var(--apple-red)" : "#ff9f0a",
+                  fontWeight: 700,
+                }}
+              >
+                {energyRecs.periodInfo.period} · {energyRecs.periodInfo.name}
+              </span>
             </div>
             <div style={{ display: "flex", alignItems: "baseline", gap: "0.4rem", marginTop: "0.3rem" }}>
               <span style={{ fontSize: "1.3rem", fontWeight: 800, color: "var(--apple-text)" }}>
-                {(activeExpenses.utilities_total ?? 0) > 0 ? `${(activeExpenses.utilities_total ?? 0).toFixed(2)} €` : `${elecPrice} €`}
+                {(activeExpenses.utilities_total ?? 0) > 0
+                  ? `${(activeExpenses.utilities_total ?? 0).toFixed(2)} €`
+                  : `${elecPrice.toFixed(3)} €`}
               </span>
               <span style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)" }}>
-                {(activeExpenses.utilities_total ?? 0) > 0 ? "facturado" : "/kWh luz"}
+                {(activeExpenses.utilities_total ?? 0) > 0 ? "facturado" : "/kWh ahora"}
               </span>
             </div>
             <div style={{ fontSize: "0.76rem", color: "var(--apple-green)", marginTop: "0.2rem", fontWeight: 600 }}>
-              {(activeExpenses.utilities_total ?? 0) > 0
-                ? `${selectedMonthBillsCount} ${selectedMonthBillsCount === 1 ? "factura" : "facturas"} en ${formatMonthShortEs(selectedMonthFilter)}`
-                : "Tarifa Plana Fija 24h activa"}
+              {semsTelemetry?.data
+                ? `🔋 ${semsTelemetry.data.batterySoc}% · ☀️ ${(semsTelemetry.data.pvPowerW / 1000).toFixed(1)} kW`
+                : solarForecast
+                ? `☀️ Hoy ~${solarForecast.todayTotalKwh.toFixed(1)} kWh · Exced. ${energyRecs.tariffPrices.surplus.toFixed(2)}€`
+                : `${elecContract?.provider || "Octopus Energy"} · ${elecContract?.tariff_name || "Octopus Solar"}`}
             </div>
           </div>
 
@@ -1905,14 +1955,249 @@ export function EconomyModule({
         </div>
       )}
 
-      {/* ── VISTA 2: SUMINISTROS & ENERGÍA (NATURGY) ── */}
+      {/* ── VISTA 2: ENERGÍA, SOLAR & SUMINISTROS ── */}
       {activeTab === "energy" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+          {/* ── Instalación Fotovoltaica GoodWe & Octopus Solar Wallet ── */}
+          <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <h3 style={{ fontSize: "1rem", fontWeight: 700, margin: 0, letterSpacing: "-0.01em" }}>
+                    ☀️ Instalación Fotovoltaica & Batería ({SOLAR_PLANT_CONFIG.peakKw} kWp)
+                  </h3>
+                  <span
+                    style={{
+                      fontSize: "0.7rem",
+                      padding: "0.12rem 0.5rem",
+                      borderRadius: "var(--radius-full)",
+                      background: semsTelemetry?.data ? "rgba(48, 209, 88, 0.15)" : "rgba(255, 159, 10, 0.15)",
+                      color: semsTelemetry?.data ? "#30d158" : "#ff9f0a",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {semsTelemetry?.data
+                      ? `SEMS+ En vivo · ${semsTelemetry.data.inverterStatus}`
+                      : semsTelemetry?.configured
+                      ? "SEMS+ sin respuesta"
+                      : "Fase 1 · Modo Previsión"}
+                  </span>
+                </div>
+                <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.2rem" }}>
+                  {SOLAR_PLANT_CONFIG.panelsCount} × {SOLAR_PLANT_CONFIG.panelWatts} W (Sureste) · {SOLAR_PLANT_CONFIG.inverterModel} · Batería {SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh ({SOLAR_PLANT_CONFIG.batteryModel})
+                </p>
+              </div>
+
+              {octopusSnapshot?.data && (
+                <div
+                  style={{
+                    padding: "0.4rem 0.8rem",
+                    borderRadius: "var(--radius-md)",
+                    background: "rgba(48, 209, 88, 0.1)",
+                    border: "1px solid rgba(48, 209, 88, 0.3)",
+                    fontSize: "0.76rem",
+                  }}
+                >
+                  <span style={{ color: "var(--apple-text-secondary)" }}>🐙 Solar Wallet: </span>
+                  <strong style={{ color: "#30d158" }}>{octopusSnapshot.data.solarWalletEur.toFixed(2)} €</strong>
+                </div>
+              )}
+            </div>
+
+            {semsTelemetry?.data ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem" }}>
+                <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
+                  <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>☀️ Producción PV</span>
+                  <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#ff9f0a", marginTop: "0.2rem" }}>
+                    {(semsTelemetry.data.pvPowerW / 1000).toFixed(2)} kW
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
+                    Hoy: {semsTelemetry.data.todayGenerationKwh.toFixed(1)} kWh
+                  </span>
+                </div>
+
+                <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
+                  <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>🏠 Consumo Casa</span>
+                  <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.2rem" }}>
+                    {(semsTelemetry.data.houseLoadW / 1000).toFixed(2)} kW
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
+                    {semsTelemetry.data.houseLoadW} W actuales
+                  </span>
+                </div>
+
+                <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
+                  <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>🔋 Batería {SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh</span>
+                  <div style={{ fontSize: "1.35rem", fontWeight: 800, color: "#30d158", marginTop: "0.2rem" }}>
+                    {semsTelemetry.data.batterySoc}%
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
+                    {semsTelemetry.data.batteryPowerW > 50
+                      ? `Cargando ${(semsTelemetry.data.batteryPowerW / 1000).toFixed(2)} kW`
+                      : semsTelemetry.data.batteryPowerW < -50
+                      ? `Descargando ${(Math.abs(semsTelemetry.data.batteryPowerW) / 1000).toFixed(2)} kW`
+                      : "En reposo"}
+                  </span>
+                </div>
+
+                <div style={{ padding: "0.85rem", borderRadius: "var(--radius-md)", background: "var(--apple-surface-secondary)", border: "1px solid var(--apple-border)" }}>
+                  <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--apple-text-secondary)", textTransform: "uppercase" }}>🔌 Red Octopus</span>
+                  <div
+                    style={{
+                      fontSize: "1.35rem",
+                      fontWeight: 800,
+                      color: semsTelemetry.data.gridPowerW < 0 ? "#30d158" : semsTelemetry.data.gridPowerW > 50 ? "var(--apple-orange)" : "var(--apple-text)",
+                      marginTop: "0.2rem",
+                    }}
+                  >
+                    {semsTelemetry.data.gridPowerW < 0
+                      ? `+${(Math.abs(semsTelemetry.data.gridPowerW) / 1000).toFixed(2)} kW`
+                      : `${(semsTelemetry.data.gridPowerW / 1000).toFixed(2)} kW`}
+                  </div>
+                  <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
+                    {semsTelemetry.data.gridPowerW < -30 ? "Vertiendo (0,07 €/kWh)" : semsTelemetry.data.gridPowerW > 30 ? "Comprando de red" : "Autoconsumo cero"}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: "0.85rem 1rem",
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--apple-surface-secondary)",
+                  border: "1px solid var(--apple-border)",
+                  fontSize: "0.78rem",
+                  color: "var(--apple-text-secondary)",
+                  lineHeight: 1.5,
+                }}
+              >
+                {semsTelemetry?.error ? (
+                  <span>⚠️ Error SEMS+: {semsTelemetry.error}. </span>
+                ) : (
+                  <span>
+                    📡 Conector <strong>SEMS+</strong> y <strong>Octopus Kraken</strong> listos. Añade <code>SEMS_ACCOUNT</code>, <code>SEMS_PASSWORD</code>, <code>SEMS_STATION_ID</code> (y opcionalmente <code>OCTOPUS_EMAIL</code> / <code>OCTOPUS_PASSWORD</code>) en <code>.env.local</code> / Vercel para ver el flujo en vivo y tu saldo de Solar Wallet.
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Estrategia nocturna de batería */}
+            <div
+              style={{
+                marginTop: "0.85rem",
+                padding: "0.85rem 1rem",
+                borderRadius: "var(--radius-md)",
+                background: energyRecs.batteryStrategy.shouldChargeTonight ? "rgba(255, 159, 10, 0.1)" : "rgba(48, 209, 88, 0.08)",
+                border: energyRecs.batteryStrategy.shouldChargeTonight ? "1px solid rgba(255, 159, 10, 0.35)" : "1px solid rgba(48, 209, 88, 0.25)",
+              }}
+            >
+              <div style={{ fontSize: "0.82rem", fontWeight: 700, color: energyRecs.batteryStrategy.shouldChargeTonight ? "#ff9f0a" : "#30d158" }}>
+                🔋 Estrategia Batería ({SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh): {energyRecs.batteryStrategy.title}
+              </div>
+              <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem", lineHeight: 1.45 }}>
+                {energyRecs.batteryStrategy.reason}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Previsión Solar Salamanca (Open-Meteo GTI) ── */}
+          {solarForecast && (
+            <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
+                <div>
+                  <h3 style={{ fontSize: "0.95rem", fontWeight: 700, margin: 0 }}>
+                    🌤️ Previsión Solar {solarForecast.place} (Sureste · {solarForecast.tiltDeg}°)
+                  </h3>
+                  <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
+                    Estimación horaria para tus {SOLAR_PLANT_CONFIG.peakKw} kWp (pico limitado a {SOLAR_PLANT_CONFIG.inverterMaxKw} kW)
+                  </p>
+                </div>
+
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                  {solarForecast.days.map((d) => (
+                    <div
+                      key={d.date}
+                      style={{
+                        padding: "0.35rem 0.7rem",
+                        borderRadius: "var(--radius-md)",
+                        background: "var(--apple-surface-secondary)",
+                        border: "1px solid var(--apple-border)",
+                        fontSize: "0.75rem",
+                      }}
+                    >
+                      <span style={{ color: "var(--apple-text-secondary)" }}>{d.label}: </span>
+                      <strong style={{ color: "#ff9f0a" }}>{d.totalKwh.toFixed(1)} kWh</strong>
+                      <span style={{ color: "var(--apple-text-tertiary)", marginLeft: "0.3rem" }}>({d.avgCloudCover}%☁️)</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <SolarForecastChart data={solarForecast.todayHourly} />
+            </div>
+          )}
+
+          {/* ── Semáforo Inteligente de Consumos ── */}
+          <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.85rem" }}>
+              <div>
+                <h3 style={{ fontSize: "0.95rem", fontWeight: 700, margin: 0 }}>
+                  🚦 Semáforo de Consumo Inteligente ({energyRecs.periodInfo.period} · {energyRecs.periodInfo.name})
+                </h3>
+                <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
+                  {energyRecs.generalSummary}
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "0.8rem" }}>
+              {[energyRecs.ev, energyRecs.heating, energyRecs.washer, energyRecs.dishwasher].map((rec) => (
+                <div
+                  key={rec.device}
+                  style={{
+                    padding: "0.95rem",
+                    borderRadius: "var(--radius-md)",
+                    background: "var(--apple-surface-secondary)",
+                    border: "1px solid var(--apple-border)",
+                    borderLeft: `4px solid ${rec.statusColor}`,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem" }}>
+                    <span style={{ fontSize: "0.86rem", fontWeight: 700, color: "var(--apple-text)" }}>
+                      {rec.icon} {rec.title}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "0.68rem",
+                        padding: "0.1rem 0.45rem",
+                        borderRadius: "var(--radius-full)",
+                        background: `${rec.statusColor}22`,
+                        color: rec.statusColor,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {rec.statusLabel}
+                    </span>
+                  </div>
+                  <p style={{ fontSize: "0.74rem", color: "var(--apple-text-secondary)", margin: "0.45rem 0", lineHeight: 1.4 }}>
+                    {rec.tip}
+                  </p>
+                  <div style={{ fontSize: "0.7rem", color: "var(--apple-text-tertiary)" }}>
+                    ⏰ {rec.bestHours}
+                  </div>
+                  <div style={{ fontSize: "0.7rem", color: "var(--apple-text-secondary)", fontWeight: 600, marginTop: "0.2rem" }}>
+                    💶 {rec.estimatedCost}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Tarjeta de Contratos Activos */}
           <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "0.5rem" }}>
               <h3 style={{ fontSize: "0.95rem", fontWeight: 700, margin: 0, letterSpacing: "-0.01em" }}>
-                Contratos de Suministro Energético (Naturgy)
+                Contratos de Suministro Energético ({elecContract?.provider || "Octopus Energy"} · {gasContract?.provider || "Naturgy"})
               </h3>
               <button
                 onClick={() => setShowBillUploader(!showBillUploader)}
@@ -1997,17 +2282,21 @@ export function EconomyModule({
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <span style={{ fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase", color: "var(--apple-text-secondary)" }}>
-                    Electricidad 2.0TD
+                    Electricidad {elecContract?.access_toll || "2.0TD"} · {elecContract?.provider || "Octopus Energy"}
                   </span>
                   <span style={{ fontSize: "0.7rem", padding: "0.1rem 0.45rem", borderRadius: "var(--radius-full)", background: "rgba(52, 199, 89, 0.12)", color: "var(--apple-green)", fontWeight: 700 }}>
-                    Vigente
+                    {elecContract?.tariff_name || "Octopus Solar"}
                   </span>
                 </div>
                 <div style={{ fontSize: "1.3rem", fontWeight: 800, marginTop: "0.4rem", color: "var(--apple-text)" }}>
-                  {elecPrice} € <span style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--apple-text-secondary)" }}>/kWh</span>
+                  {elecPrice.toFixed(3)} € <span style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--apple-text-secondary)" }}>/kWh ({energyRecs.periodInfo.period} ahora)</span>
                 </div>
-                <div style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", marginTop: "0.25rem", lineHeight: 1.4 }}>
-                  Naturgy (Tarifa Por Uso). Precio fijo 24h. Potencia Punta 0.123 € / Valle 0.061 €.
+                <div style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", marginTop: "0.25rem", lineHeight: 1.45 }}>
+                  P1 Punta: <strong>{energyRecs.tariffPrices.p1.toFixed(3)} €</strong> · P2 Llano: <strong>{energyRecs.tariffPrices.p2.toFixed(3)} €</strong> · P3 Valle: <strong>{energyRecs.tariffPrices.p3.toFixed(3)} €</strong>
+                  <br />
+                  Excedentes: <strong style={{ color: "#30d158" }}>{energyRecs.tariffPrices.surplus.toFixed(3)} €/kWh</strong> (Solar Wallet máx. {energyRecs.tariffPrices.solarWalletMaxKwh} kWh/mes)
+                  <br />
+                  Potencia contratada: P1 <strong>{energyRecs.tariffPrices.powerP1Kw} kW</strong> / P2 <strong>{energyRecs.tariffPrices.powerP2Kw} kW</strong> ({energyRecs.tariffPrices.powerPriceP1.toFixed(2)} €/kW/día)
                 </div>
               </div>
 
