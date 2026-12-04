@@ -33,6 +33,7 @@ import { generateBriefing } from "./lib/briefing";
 import { handleBotMessage, handleBotPhoto, handleBotDocument } from "./lib/bot";
 import { syncMontessoriMenu } from "./lib/schoolMenu";
 import { syncGoogleCalendars } from "./lib/gcal";
+import { runNightBatteryCheck, runDaytimeSurplusCheck } from "./lib/solarAutopilot";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -129,6 +130,39 @@ function setupCron() {
         await syncGoogleCalendars();
       } catch (err) {
         console.error("[worker] Error sincronizando Google Calendar:", err);
+      }
+    },
+    { timezone: "Europe/Madrid" },
+  );
+
+  // Piloto Automático Solar: evaluación nocturna de batería a las 22:30 (Europe/Madrid)
+  cron.schedule(
+    "30 22 * * *",
+    async () => {
+      console.log("[worker] Evaluando estrategia nocturna de batería GoodWe...");
+      try {
+        const res = await runNightBatteryCheck();
+        if (res.shouldNotify && CHAT_ID) {
+          await tgSend(CHAT_ID, res.message);
+        }
+      } catch (err) {
+        console.error("[worker] Error en evaluación nocturna de batería:", err);
+      }
+    },
+    { timezone: "Europe/Madrid" },
+  );
+
+  // Piloto Automático Solar: cascada de excedentes diurnos cada 10 min (09:00–18:59)
+  cron.schedule(
+    "*/10 9-18 * * *",
+    async () => {
+      try {
+        const res = await runDaytimeSurplusCheck();
+        if (res.executed && res.message && CHAT_ID) {
+          await tgSend(CHAT_ID, `🤖 <b>Piloto Solar:</b> ${res.message}`);
+        }
+      } catch (err) {
+        console.error("[worker] Error en cascada de excedentes:", err);
       }
     },
     { timezone: "Europe/Madrid" },

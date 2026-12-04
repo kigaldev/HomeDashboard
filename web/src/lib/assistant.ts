@@ -900,6 +900,150 @@ export async function runAgentInstruction(
     }
   }
 
+  // ── Heurística Rápida 5b: Control Domótico y Modos GoodWe (Fase 3) ──
+  const wantsOn = /\b(enciende|encender|activa|activar|pon en marcha|arranca)\b/.test(lower);
+  const wantsOff = /\b(apaga|apagar|desactiva|desactivar|para|deten|detén)\b/.test(lower);
+
+  if (
+    (wantsOn || wantsOff) &&
+    (lower.includes("radiador") ||
+      lower.includes("cecotec") ||
+      lower.includes("cargador") ||
+      lower.includes("coche") ||
+      lower.includes("depuradora") ||
+      lower.includes("climatizador") ||
+      lower.includes("piscina"))
+  ) {
+    const { toggleDomoticDevice } = await import("./homeAssistant");
+    const { getSolarAutomationConfig } = await import("./repo");
+    const turnOn = wantsOn && !wantsOff;
+
+    let deviceId: import("./homeAssistant").DomoticDeviceId | null = null;
+    if (lower.includes("cecotec")) deviceId = "cecotec";
+    else if (lower.includes("radiador 2") || lower.includes("segundo radiador")) deviceId = "radiator_2";
+    else if (lower.includes("radiador")) deviceId = "radiator_1";
+    else if (lower.includes("coche") || lower.includes("cargador")) deviceId = "ev_charger";
+    else if (lower.includes("climatizador")) deviceId = "pool_heater";
+    else if (lower.includes("depuradora") || lower.includes("piscina")) deviceId = "pool_pump";
+
+    if (deviceId) {
+      try {
+        const cfg = await getSolarAutomationConfig();
+        const res = await toggleDomoticDevice(deviceId, turnOn, {
+          poolInterlockEnabled: cfg.poolInterlockEnabled,
+        });
+        return {
+          message: `🎛️ **Control Domótico:** ${res.message}`,
+          actionExecuted: { type: "energy", description: res.message, ok: true },
+        };
+      } catch (err) {
+        return {
+          message: `⚠️ No se pudo ejecutar el comando domótico: ${err instanceof Error ? err.message : "Home Assistant no conectado aún"}.\n\n*Cuando configures Home Assistant en tu Mini PC (HA_URL + HA_TOKEN), podrás encender y apagar cualquier dispositivo desde aquí o Telegram.*`,
+          actionExecuted: { type: "energy", description: "Control domótico pendiente de HA", ok: false },
+        };
+      }
+    }
+  }
+
+  if (
+    (lower.includes("batería") || lower.includes("bateria") || lower.includes("inversor") || lower.includes("goodwe")) &&
+    (lower.includes("carga valle") || lower.includes("eco charge") || lower.includes("autoconsumo") || lower.includes("backup") || lower.includes("modo reserva"))
+  ) {
+    const { setGoodWeOperationMode } = await import("./homeAssistant");
+    const mode: import("./homeAssistant").GoodWeMode =
+      lower.includes("carga valle") || lower.includes("eco charge")
+        ? "eco_charge"
+        : lower.includes("backup") || lower.includes("reserva")
+        ? "backup"
+        : "general";
+    try {
+      const res = await setGoodWeOperationMode(mode);
+      return {
+        message: `🔋 **Inversor GoodWe:** ${res.message}`,
+        actionExecuted: { type: "energy", description: res.message, ok: true },
+      };
+    } catch (err) {
+      return {
+        message: `⚠️ No se pudo cambiar el modo de GoodWe: ${err instanceof Error ? err.message : "Home Assistant no conectado aún"}.`,
+        actionExecuted: { type: "energy", description: "Cambio de modo GoodWe pendiente de HA", ok: false },
+      };
+    }
+  }
+
+  // ── Heurística Rápida 5c: Estado Solar, Batería, Excedentes y Solar Wallet ──
+  if (
+    lower.includes("batería") ||
+    lower.includes("bateria") ||
+    lower.includes("placas") ||
+    lower.includes("solar wallet") ||
+    lower.includes("previsión solar") ||
+    lower.includes("prevision solar") ||
+    lower.includes("excedentes") ||
+    lower.includes("goodwe") ||
+    lower.includes("sems")
+  ) {
+    const [{ getSolarForecast }, { getSemsTelemetry }, { getOctopusSnapshot }, { getHomeAssistantSnapshot }] =
+      await Promise.all([
+        import("./solarForecast"),
+        import("./sems"),
+        import("./octopus"),
+        import("./homeAssistant"),
+      ]);
+    const [contracts, forecast, sems, octopus, ha] = await Promise.all([
+      getEnergyContracts(),
+      getSolarForecast().catch(() => null),
+      getSemsTelemetry().catch(() => null),
+      getOctopusSnapshot().catch(() => null),
+      getHomeAssistantSnapshot().catch(() => null),
+    ]);
+    const live = ha?.goodweLive ?? sems?.data ?? null;
+    const recs = getEnergyRecommendations(
+      contracts,
+      null,
+      new Date(),
+      live
+        ? {
+            pvPowerW: live.pvPowerW,
+            houseLoadW: live.houseLoadW,
+            batterySoc: live.batterySoc,
+            batteryPowerW: live.batteryPowerW,
+            gridPowerW: live.gridPowerW,
+            forecastTomorrowKwh: forecast?.tomorrowTotalKwh ?? null,
+          }
+        : forecast
+        ? { pvPowerW: 0, houseLoadW: 0, batterySoc: 50, gridPowerW: 0, forecastTomorrowKwh: forecast.tomorrowTotalKwh }
+        : null,
+    );
+
+    const lines: string[] = [
+      `☀️ **Estado Solar & Octopus (${recs.periodInfo.period} · ${recs.periodInfo.name} a ${recs.periodInfo.priceKwh.toFixed(3)} €/kWh):**`,
+    ];
+    if (live) {
+      lines.push(
+        `- **Placas (5,94 kWp):** ${(live.pvPowerW / 1000).toFixed(2)} kW (hoy ${live.todayGenerationKwh.toFixed(1)} kWh)`,
+        `- **Consumo casa:** ${(live.houseLoadW / 1000).toFixed(2)} kW`,
+        `- **Batería (8,3 kWh):** **${live.batterySoc}%**`,
+        `- **Red Octopus:** ${live.gridPowerW < 0 ? `Vertiendo ${(Math.abs(live.gridPowerW) / 1000).toFixed(2)} kW (0,07 €/kWh)` : `Importando ${(live.gridPowerW / 1000).toFixed(2)} kW`}`,
+      );
+    } else {
+      lines.push(`- **Telemetría en vivo:** pendiente de respuesta de SEMS+ / Home Assistant.`);
+    }
+    if (octopus?.data) {
+      lines.push(`- **🐙 Octopus Solar Wallet:** **${octopus.data.solarWalletEur.toFixed(2)} €**`);
+    }
+    if (forecast) {
+      lines.push(
+        `- **Previsión Salamanca:** Hoy ~${forecast.todayTotalKwh.toFixed(1)} kWh · Mañana ~${forecast.tomorrowTotalKwh.toFixed(1)} kWh`,
+      );
+    }
+    lines.push(`- **🔋 Estrategia batería:** ${recs.batteryStrategy.title}`);
+
+    return {
+      message: lines.join("\n"),
+      actionExecuted: { type: "energy", description: "Consulta de estado solar y batería", ok: true },
+    };
+  }
+
   // ── Heurística Rápida 6: Consultas de Coche, Lavadora o Calefacción ──
   if (
     lower.includes("cargar el coche") ||
@@ -919,22 +1063,22 @@ export async function runAgentInstruction(
 
     if (lower.includes("coche")) {
       return {
-        message: `🚗 **Recomendación Coche Eléctrico (Naturgy Tarifa Por Uso):**\n\n- **Estado actual:** ${recs.ev.statusLabel} (${recs.periodInfo.name} ${recs.periodInfo.period})\n- **Mejor horario:** ${recs.ev.bestHours}\n- **Consejo:** ${recs.ev.tip}\n- **Coste estimado:** ${recs.ev.estimatedCost}\n\n*Con tu tarifa el precio de energía es plano 24h (~${recs.electricityContract?.energy_price_kwh ?? 0.123} €/kWh), por lo que la clave es evitar sobrepasar la potencia diurna.*`,
+        message: `🚗 **Recomendación Coche Eléctrico (Octopus Solar 2.0TD):**\n\n- **Estado actual:** ${recs.ev.statusLabel} (${recs.periodInfo.name} ${recs.periodInfo.period} · ${recs.periodInfo.priceKwh.toFixed(3)} €/kWh)\n- **Mejor horario:** ${recs.ev.bestHours}\n- **Consejo:** ${recs.ev.tip}\n- **Coste estimado:** ${recs.ev.estimatedCost}`,
         actionExecuted: { type: "energy", description: "Consulta de recarga de coche eléctrico", ok: true },
       };
     }
 
     if (lower.includes("lavadora") || lower.includes("lavavajillas") || lower.includes("secadora")) {
       return {
-        message: `🧺 **Recomendación Electrodomésticos (Naturgy Tarifa Por Uso):**\n\n- **Lavadora:** ${recs.washer.statusLabel}\n- **Horarios despejados:** ${recs.washer.bestHours}\n- **Horarios a evitar:** 13:30 a 15:00 y 20:30 a 22:30 (pico de preparación de comidas en la cocina)\n- **Coste estimado:** ${recs.washer.estimatedCost}\n\n💡 *Tip de ahorro: Lavar a 30°C o en modo ECO gasta la mitad de kWh sin perder eficacia.*`,
+        message: `🧺 **Recomendación Electrodomésticos (Octopus Solar 2.0TD):**\n\n- **Lavadora:** ${recs.washer.statusLabel}\n- **Mejor horario:** ${recs.washer.bestHours}\n- **Coste estimado:** ${recs.washer.estimatedCost}\n\n💡 *Tip: Aprovecha los excedentes solares de mediodía (Sureste) antes de verterlos a 0,07 €/kWh, o programa en Valle P3 (0,146 €/kWh).*`,
         actionExecuted: { type: "energy", description: "Consulta de horario de lavadora/electrodomésticos", ok: true },
       };
     }
 
     if (lower.includes("calefacción") || lower.includes("calefaccion") || lower.includes("gas") || lower.includes("caldera")) {
       return {
-        message: `♨️ **Recomendación Calefacción de Gas (Naturgy Tarifa Por Uso Gas):**\n\n- **Temperatura diurna recomendada:** 19,5°C – 20,5°C\n- **Temperatura nocturna:** 17,5°C (no apagues del todo para no perder la inercia térmica en Salamanca)\n- **Ventilación óptima:** De 13:00 a 15:00 durante 10 minutos (con sol y máxima temperatura exterior)\n- **Coste estimado caldera:** ${recs.heating.estimatedCost}\n\n${recs.heating.tip}`,
-        actionExecuted: { type: "energy", description: "Consulta de optimización de calefacción de gas", ok: true },
+        message: `♨️ **Calefacción (Radiadores Solares vs Gas Natural):**\n\n- **Estado actual:** ${recs.heating.statusLabel}\n- **Mejor estrategia:** ${recs.heating.bestHours}\n- **Coste:** ${recs.heating.estimatedCost}\n\n${recs.heating.tip}`,
+        actionExecuted: { type: "energy", description: "Consulta de optimización de calefacción", ok: true },
       };
     }
   }

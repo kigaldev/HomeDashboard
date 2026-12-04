@@ -49,10 +49,17 @@ function template(kind: BriefingKind, s: Snapshot): string {
   const pending = s.shopping.filter((i) => !i.checked).length;
   if (pending) L.push(`\n🛒 ${pending} cosas en la lista de la compra`);
   if (s.energyRecs) {
-    L.push(`\n⚡ <b>Energía & Tarifa Naturgy</b>`);
-    L.push(`• 🚗 Coche: ${s.energyRecs.ev.bestHours} (${s.energyRecs.ev.statusLabel})`);
-    L.push(`• 🧺 Lavadora: ${s.energyRecs.washer.statusLabel} (evitar 13:30-15h y 20:30-22h)`);
-    L.push(`• ♨️ Calefacción: ${s.energyRecs.heating.bestHours}`);
+    L.push(`\n☀️ <b>Energía & Solar (Octopus 2.0TD)</b>`);
+    if (s.solarForecast) {
+      const targetKwh = kind === "evening" ? s.solarForecast.tomorrowTotalKwh : s.solarForecast.todayTotalKwh;
+      L.push(`• 🌤️ Previsión solar: ~${targetKwh.toFixed(1)} kWh${s.liveSolar ? ` · 🔋 Batería ${s.liveSolar.batterySoc}%` : ""}`);
+    }
+    if (kind === "evening") {
+      L.push(`• 🔋 Batería noche: ${x(s.energyRecs.batteryStrategy.title)}`);
+    }
+    L.push(`• 🚗 Coche (10A): ${x(s.energyRecs.ev.statusLabel)} (${x(s.energyRecs.ev.bestHours)})`);
+    L.push(`• ♨️ Calefacción: ${x(s.energyRecs.heating.statusLabel)}`);
+    L.push(`• 🧺 Lavadora: ${x(s.energyRecs.washer.statusLabel)}`);
   }
   if (kind === "evening") L.push(`\n🎒 Antes de dormir: mochila, ropa preparada y biberón/agua.`);
   return L.join("\n");

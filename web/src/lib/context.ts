@@ -7,13 +7,22 @@ import {
 import { getWeather, kidsOutfit, weatherLabel } from "./weather";
 import { ensureDinnerPlans } from "./dinners";
 import { getEnergyRecommendations } from "./energy";
+import { getSolarForecast } from "./solarForecast";
+import { getSemsTelemetry } from "./sems";
+import { getHomeAssistantSnapshot } from "./homeAssistant";
 
 /** Fotografía de un día: la usan el briefing, el chat IA y el bot. */
 export async function daySnapshot(date: string) {
-  const [members, events, run, schoolMenu, tasks, health, weather, dinners, shopping, stores, energyContracts] = await Promise.all([
+  const [
+    members, events, run, schoolMenu, tasks, health, weather, dinners, shopping, stores,
+    energyContracts, solarForecast, semsTelemetry, haSnapshot,
+  ] = await Promise.all([
     getMembers(), getEventsBetween(date, addDays(date, 1)), getSchoolRun(date), getSchoolMenu(date),
     getOpenTasks(), getHealthUpcoming(14), getWeather(), ensureDinnerPlans(date), getShopping(), getStores(),
     getEnergyContracts(),
+    getSolarForecast().catch(() => null),
+    getSemsTelemetry().catch(() => null),
+    getHomeAssistantSnapshot().catch(() => null),
   ]);
   const byId = new Map(members.map((m) => [m.id, m]));
   const name = (id: number | null | undefined) =>
@@ -23,11 +32,34 @@ export async function daySnapshot(date: string) {
   const tasksDue = tasks.filter((t) => !t.done && (!t.due_date || t.due_date <= date));
   const lunch = schoolMenu?.lunch ?? null;
   const dinnerRec = schoolMenu?.dinner_recommendation ?? null;
-  const energyRecs = getEnergyRecommendations(energyContracts, day);
+  const liveSolar = haSnapshot?.goodweLive ?? semsTelemetry?.data ?? null;
+  const energyRecs = getEnergyRecommendations(
+    energyContracts,
+    day,
+    new Date(),
+    liveSolar
+      ? {
+          pvPowerW: liveSolar.pvPowerW,
+          houseLoadW: liveSolar.houseLoadW,
+          batterySoc: liveSolar.batterySoc,
+          batteryPowerW: liveSolar.batteryPowerW,
+          gridPowerW: liveSolar.gridPowerW,
+          forecastTomorrowKwh: solarForecast?.tomorrowTotalKwh ?? null,
+        }
+      : solarForecast
+      ? {
+          pvPowerW: 0,
+          houseLoadW: 0,
+          batterySoc: 50,
+          gridPowerW: 0,
+          forecastTomorrowKwh: solarForecast.tomorrowTotalKwh,
+        }
+      : null,
+  );
 
   return {
     date, members, byId, name, events, run, lunch, dinnerRec, tasksDue, health, day, dinners, shopping, stores, birthdays,
-    energyContracts, energyRecs,
+    energyContracts, energyRecs, solarForecast, liveSolar,
   };
 }
 
@@ -46,13 +78,23 @@ export function snapshotText(s: Snapshot): string {
     L.push(`Tiempo: ${w.text}, ${s.day.tMin}°–${s.day.tMax}°, lluvia ${s.day.rainProb}%. Ropa niños: ${kidsOutfit(s.day).join("; ")}`);
   }
   if (s.energyRecs) {
-    const elecKwh = s.energyRecs.electricityContract?.energy_price_kwh ?? 0.123;
+    const tp = s.energyRecs.tariffPrices;
     const gasKwh = s.energyRecs.gasContract?.energy_price_kwh ?? 0.0899;
     L.push(
-      `Energía y Tarifas (Naturgy): Luz plana 24h a ${elecKwh} €/kWh (${s.energyRecs.periodInfo.name} ${s.energyRecs.periodInfo.period}). Gas calefacción a ${gasKwh} €/kWh.`
+      `Energía y Solar (Octopus Solar 2.0TD + GoodWe 5,94 kWp / 8,3 kWh): Tramo actual ${s.energyRecs.periodInfo.name} ${s.energyRecs.periodInfo.period} (${s.energyRecs.periodInfo.priceKwh.toFixed(3)} €/kWh). Precios: P1 ${tp.p1} / P2 ${tp.p2} / P3 ${tp.p3} / Excedentes ${tp.surplus} €/kWh. Gas a ${gasKwh} €/kWh.`
     );
+    if (s.solarForecast) {
+      L.push(
+        `Previsión solar Salamanca: Hoy ${s.solarForecast.todayTotalKwh.toFixed(1)} kWh · Mañana ${s.solarForecast.tomorrowTotalKwh.toFixed(1)} kWh. Estrategia batería: ${s.energyRecs.batteryStrategy.title}.`
+      );
+    }
+    if (s.liveSolar) {
+      L.push(
+        `Telemetría solar en vivo: PV ${s.liveSolar.pvPowerW} W · Casa ${s.liveSolar.houseLoadW} W · Batería ${s.liveSolar.batterySoc}% · Red ${s.liveSolar.gridPowerW} W.`
+      );
+    }
     L.push(
-      `Recomendaciones hoy: Coche Eléctrico (${s.energyRecs.ev.statusLabel} · Mejor: ${s.energyRecs.ev.bestHours}) | Lavadora (${s.energyRecs.washer.statusLabel}) | Calefacción (${s.energyRecs.heating.bestHours} · Ventilar 13-15h).`
+      `Recomendaciones hoy: Coche Eléctrico (${s.energyRecs.ev.statusLabel}) | Lavadora (${s.energyRecs.washer.statusLabel}) | Calefacción (${s.energyRecs.heating.statusLabel}).`
     );
   }
   if (s.run) {
