@@ -8,6 +8,14 @@ export type SolarHourPoint = {
   cloudCover: number;
 };
 
+export type DailyEnergyCurvePoint = {
+  hour: string;
+  pvKw: number;
+  loadKw: number;
+  batterySoc: number; // 0..100%
+  gridKw: number; // positivo = compra red, negativo = vertido excedentes
+};
+
 export type SolarDayForecast = {
   date: string;
   label: string;
@@ -125,6 +133,87 @@ export function buildSolarForecastFromOpenMeteo(
     suggestNightBatteryCharge,
     nightChargeReason,
   };
+}
+
+/**
+ * Construye una curva completa de 24h estilo SEMS+ (PV, Consumo Casa, Batería % SoC y Red)
+ * a partir de la previsión horaria solar de hoy + perfil típico familiar + capacidad 8,3 kWh.
+ */
+export function buildDailyEnergyCurve(
+  forecast: SolarForecast | null,
+  options?: {
+    batteryCapacityKwh?: number;
+    minReserveSoc?: number;
+    initialSoc?: number;
+    liveNowHour?: number;
+    liveSoc?: number;
+    livePvKw?: number;
+    liveLoadKw?: number;
+  },
+): DailyEnergyCurvePoint[] {
+  const capKwh = options?.batteryCapacityKwh ?? SOLAR_PLANT_CONFIG.batteryCapacityKwh;
+  const minSoc = options?.minReserveSoc ?? 20;
+  let soc = options?.initialSoc ?? 35;
+
+  // Perfil horario típico de consumo familiar en Salamanca (kW)
+  const typicalLoadByHour = [
+    0.35, 0.30, 0.28, 0.28, 0.28, 0.30, 0.45, 0.85,
+    1.10, 0.90, 0.75, 0.80, 1.15, 1.65, 1.45, 0.95,
+    0.85, 0.95, 1.25, 1.60, 1.85, 1.50, 0.95, 0.55,
+  ];
+
+  const todayHours = forecast?.days?.[0]?.hours ?? [];
+  const pvByHour = new Map<number, number>();
+  for (const h of todayHours) {
+    const hr = Number(h.hour.slice(0, 2));
+    if (Number.isFinite(hr)) pvByHour.set(hr, h.kw);
+  }
+
+  const curve: DailyEnergyCurvePoint[] = [];
+
+  for (let hr = 0; hr < 24; hr++) {
+    const isLiveHour = options?.liveNowHour === hr;
+    const pvKw = isLiveHour && options?.livePvKw !== undefined
+      ? Number(options.livePvKw.toFixed(2))
+      : Number((pvByHour.get(hr) ?? 0).toFixed(2));
+    const loadKw = isLiveHour && options?.liveLoadKw !== undefined
+      ? Number(options.liveLoadKw.toFixed(2))
+      : typicalLoadByHour[hr];
+
+    if (isLiveHour && options?.liveSoc !== undefined) {
+      soc = Math.max(0, Math.min(100, Math.round(options.liveSoc)));
+    }
+
+    const netKw = pvKw - loadKw; // positivo = sobra sol, negativo = falta energía
+    let gridKw = 0;
+
+    if (netKw >= 0) {
+      // Cargar batería primero (hasta 100%, máx 4 kW)
+      const roomKwh = ((100 - soc) / 100) * capKwh;
+      const chargeKwh = Math.min(netKw, 4.0, roomKwh);
+      soc = Math.min(100, soc + (chargeKwh / capKwh) * 100);
+      const exportKw = Math.max(0, netKw - chargeKwh);
+      gridKw = -Number(exportKw.toFixed(2));
+    } else {
+      // Descargar batería hasta minSoc
+      const neededKwh = Math.abs(netKw);
+      const availKwh = Math.max(0, ((soc - minSoc) / 100) * capKwh);
+      const dischargeKwh = Math.min(neededKwh, 5.0, availKwh);
+      soc = Math.max(minSoc, soc - (dischargeKwh / capKwh) * 100);
+      const importKw = Math.max(0, neededKwh - dischargeKwh);
+      gridKw = Number(importKw.toFixed(2));
+    }
+
+    curve.push({
+      hour: `${String(hr).padStart(2, "0")}:00`,
+      pvKw,
+      loadKw,
+      batterySoc: Math.round(soc),
+      gridKw,
+    });
+  }
+
+  return curve;
 }
 
 /**

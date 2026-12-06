@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSolarForecastFromOpenMeteo } from "./solarForecast";
+import { buildSolarForecastFromOpenMeteo, buildDailyEnergyCurve } from "./solarForecast";
 
 describe("buildSolarForecastFromOpenMeteo", () => {
   it("calcula kWh diarios, pico solar y recomienda no cargar de noche en día soleado", () => {
@@ -46,5 +46,13 @@ describe("buildSolarForecastFromOpenMeteo", () => {
     expect(res.tomorrowTotalKwh).toBeLessThan(10);
     expect(res.suggestNightBatteryCharge).toBe(true);
     expect(res.nightChargeReason).toContain("Valle P3");
+  });
+
+  it("buildDailyEnergyCurve genera 24 horas con PV, consumo, batería % SoC y red", () => {
+    const curve = buildDailyEnergyCurve(null, { batteryCapacityKwh: 8.3, minReserveSoc: 20, initialSoc: 40 });
+    expect(curve).toHaveLength(24);
+    expect(curve[0].hour).toBe("00:00");
+    expect(curve[23].hour).toBe("23:00");
+    expect(curve.every((p) => p.batterySoc >= 20 && p.batterySoc <= 100)).toBe(true);
   });
 });

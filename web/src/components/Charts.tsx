@@ -7,8 +7,10 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   LabelList,
   Legend,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -17,7 +19,7 @@ import {
   YAxis,
 } from "recharts";
 import type { MonthlyEvolutionItem } from "@/lib/repo";
-import type { SolarHourPoint } from "@/lib/solarForecast";
+import type { SolarHourPoint, DailyEnergyCurvePoint } from "@/lib/solarForecast";
 
 // Mismos acentos que las variables --apple-* de globals.css
 // (los atributos SVG de Recharts no resuelven var() de forma fiable).
@@ -345,6 +347,115 @@ export function SolarForecastChart({
             fill="url(#solarAreaFill)"
           />
         </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function SemsGenerationStorageChart({
+  data,
+}: {
+  data: DailyEnergyCurvePoint[];
+}) {
+  return (
+    <div style={{ width: "100%", height: 290 }} role="img" aria-label="Gráfico de generación solar, consumo y almacenamiento de batería estilo SEMS+">
+      <ResponsiveContainer>
+        <ComposedChart data={data} margin={{ top: 14, right: 6, left: -12, bottom: 0 }}>
+          <defs>
+            <linearGradient id="semsPvFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#ff9f0a" stopOpacity={0.55} />
+              <stop offset="95%" stopColor="#ff9f0a" stopOpacity={0.03} />
+            </linearGradient>
+            <linearGradient id="semsLoadFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#0a84ff" stopOpacity={0.35} />
+              <stop offset="95%" stopColor="#0a84ff" stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.07)" />
+          <XAxis dataKey="hour" tick={tickStyle} axisLine={false} tickLine={false} interval={2} />
+          <YAxis
+            yAxisId="kw"
+            tick={tickStyle}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v: number) => `${Number(v).toFixed(1)}kW`}
+          />
+          <YAxis
+            yAxisId="soc"
+            orientation="right"
+            domain={[0, 100]}
+            tick={{ ...tickStyle, fill: "#30d158" }}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v: number) => `${Math.round(Number(v))}%`}
+          />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            formatter={(value: unknown, name: unknown) => {
+              const key = String(name);
+              const num = Number(value);
+              if (key === "batterySoc") return [`${Math.round(num)} %`, "🔋 Batería SoC"];
+              if (key === "pvKw") return [`${num.toFixed(2)} kW`, "☀️ Generación PV"];
+              if (key === "loadKw") return [`${num.toFixed(2)} kW`, "🏠 Consumo Casa"];
+              if (key === "gridKw") {
+                return [
+                  num < 0 ? `${Math.abs(num).toFixed(2)} kW (Vertiendo)` : `${num.toFixed(2)} kW (Import.)`,
+                  "🔌 Red Octopus",
+                ];
+              }
+              return [String(value), key];
+            }}
+          />
+          <Legend
+            wrapperStyle={{ fontSize: 12, paddingTop: 6 }}
+            formatter={(val: string) => {
+              const map: Record<string, string> = {
+                pvKw: "☀️ Generación PV (kW)",
+                loadKw: "🏠 Consumo Casa (kW)",
+                batterySoc: "🔋 Batería (% SoC)",
+                gridKw: "🔌 Red (kW)",
+              };
+              return map[val] ?? val;
+            }}
+          />
+          <Area
+            yAxisId="kw"
+            type="monotone"
+            dataKey="pvKw"
+            name="pvKw"
+            stroke="#ff9f0a"
+            strokeWidth={2.4}
+            fill="url(#semsPvFill)"
+          />
+          <Area
+            yAxisId="kw"
+            type="monotone"
+            dataKey="loadKw"
+            name="loadKw"
+            stroke="#0a84ff"
+            strokeWidth={2}
+            fill="url(#semsLoadFill)"
+          />
+          <Line
+            yAxisId="kw"
+            type="monotone"
+            dataKey="gridKw"
+            name="gridKw"
+            stroke="#bf5af2"
+            strokeWidth={1.6}
+            strokeDasharray="4 4"
+            dot={false}
+          />
+          <Line
+            yAxisId="soc"
+            type="monotone"
+            dataKey="batterySoc"
+            name="batterySoc"
+            stroke="#30d158"
+            strokeWidth={2.8}
+            dot={false}
+          />
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );

@@ -2257,6 +2257,18 @@ export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvo
 }
 
 // ── Configuración de Piloto Automático Solar & Domótica ─────
+export type SmartPlugConfig = {
+  id: "ev_charger" | "radiator_1" | "radiator_2" | "cecotec" | "pool_pump" | "pool_heater";
+  name: string;
+  brandModel: string;
+  haEntityId: string;
+  maxWatts: number;
+  maxAmps: number;
+  solarPriority: number; // 1 = máxima prioridad con excedentes
+  status: "pending" | "configured";
+  autoSolar: boolean;
+};
+
 export type SolarAutomationConfig = {
   autoSurplusRadiators: boolean;
   surplusThresholdW: number;
@@ -2264,7 +2276,82 @@ export type SolarAutomationConfig = {
   protectValleyPowerLimit: boolean;
   evMaxAmps: number;
   poolInterlockEnabled: boolean;
+  plantPeakKwp?: number;
+  batteryCapacityKwh?: number;
+  minReserveSoc?: number;
+  tiltDeg?: number;
+  azimuthDeg?: number;
+  smartPlugs?: SmartPlugConfig[];
 };
+
+export const DEFAULT_SMART_PLUGS: SmartPlugConfig[] = [
+  {
+    id: "ev_charger",
+    name: "Cargador Coche Eléctrico (10A)",
+    brandModel: "Enchufe Inteligente Wi-Fi #1",
+    haEntityId: "switch.cargador_coche",
+    maxWatts: 2300,
+    maxAmps: 10,
+    solarPriority: 1,
+    status: "pending",
+    autoSolar: true,
+  },
+  {
+    id: "radiator_1",
+    name: "Radiador Eléctrico 1",
+    brandModel: "Enchufe Inteligente Wi-Fi #2",
+    haEntityId: "switch.radiador_1",
+    maxWatts: 1500,
+    maxAmps: 10,
+    solarPriority: 2,
+    status: "pending",
+    autoSolar: true,
+  },
+  {
+    id: "radiator_2",
+    name: "Radiador Eléctrico 2",
+    brandModel: "Enchufe Inteligente Wi-Fi #3",
+    haEntityId: "switch.radiador_2",
+    maxWatts: 1500,
+    maxAmps: 10,
+    solarPriority: 3,
+    status: "pending",
+    autoSolar: true,
+  },
+  {
+    id: "cecotec",
+    name: "Cecotec Ready Warm (Wi-Fi)",
+    brandModel: "Cecotec Tuya Local",
+    haEntityId: "climate.cecotec_ready_warm",
+    maxWatts: 1500,
+    maxAmps: 10,
+    solarPriority: 1,
+    status: "pending",
+    autoSolar: true,
+  },
+  {
+    id: "pool_pump",
+    name: "Depuradora Piscina",
+    brandModel: "Cuadro piscina (pendiente)",
+    haEntityId: "switch.piscina_depuradora",
+    maxWatts: 1000,
+    maxAmps: 6,
+    solarPriority: 4,
+    status: "pending",
+    autoSolar: false,
+  },
+  {
+    id: "pool_heater",
+    name: "Climatizador Piscina",
+    brandModel: "Cuadro piscina (pendiente)",
+    haEntityId: "switch.piscina_climatizador",
+    maxWatts: 2200,
+    maxAmps: 12,
+    solarPriority: 5,
+    status: "pending",
+    autoSolar: false,
+  },
+];
 
 export const DEFAULT_SOLAR_AUTOMATION_CONFIG: SolarAutomationConfig = {
   autoSurplusRadiators: true,
@@ -2273,6 +2360,12 @@ export const DEFAULT_SOLAR_AUTOMATION_CONFIG: SolarAutomationConfig = {
   protectValleyPowerLimit: true,
   evMaxAmps: 10,
   poolInterlockEnabled: true,
+  plantPeakKwp: 5.94,
+  batteryCapacityKwh: 8.3,
+  minReserveSoc: 20,
+  tiltDeg: 28,
+  azimuthDeg: -45,
+  smartPlugs: DEFAULT_SMART_PLUGS,
 };
 
 export async function getSolarAutomationConfig(): Promise<SolarAutomationConfig> {

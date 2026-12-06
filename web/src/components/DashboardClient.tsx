@@ -10,7 +10,7 @@ import { TasksModule } from "./TasksModule";
 import { KidsModule } from "./KidsModule";
 import { CalendarModule } from "./CalendarModule";
 import { EconomyModule } from "./EconomyModule";
-import { TipsModule } from "./TipsModule";
+import { SolarOptimizationModule } from "./SolarOptimizationModule";
 import { MultimediaModule } from "./MultimediaModule";
 import { NewsWidget } from "./NewsWidget";
 import { WeatherDetailWidget } from "./WeatherDetailWidget";
@@ -71,7 +71,7 @@ const CARDS = [
   { id: "cenas", label: "Cenas", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🍽️</span> },
   { id: "compra", label: "Compra", icon: (s = 16) => <IconCart size={s} /> },
   { id: "economia", label: "Economía", icon: (s = 16) => <IconEconomy size={s} /> },
-  { id: "tips", label: "Tips", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>💡</span> },
+  { id: "optimizacion", label: "Optimización", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>☀️</span> },
   { id: "familia", label: "Familia", icon: (s = 16) => <IconFamily size={s} /> },
   { id: "multimedia", label: "Multimedia", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🎵</span> },
 ] as const;
@@ -301,8 +301,8 @@ export function DashboardClient({
         (c) =>
           c.id === pref ||
           (pref === "cenas" && c.id === "cenas") ||
-          (pref === "tips" && c.id === "tips") ||
-          (pref === "energia" && c.id === "tips") ||
+          (pref === "tips" && c.id === "optimizacion") ||
+          (pref === "energia" && c.id === "optimizacion") ||
           (pref === "tickets" && c.id === "economia") ||
           (pref === "peques" && c.id === "familia") ||
           (pref === "tareas" && c.id === "familia") ||
@@ -492,14 +492,20 @@ export function DashboardClient({
           </div>
         </div>
 
-        {/* 🃏 Tarjeta 5: Tips & Consejos de Optimización */}
+        {/* 🃏 Tarjeta 5: Optimización Energética, Solar (SEMS+) & Control Domótico */}
         <div className="deck-slide">
           <div className="deck-card">
-            <TipsModule
+            <SolarOptimizationModule
               energyContracts={energyContracts}
               insurances={insurances}
               warranties={warranties}
               priceComparisons={priceComparisons}
+              todayWeather={todayWeather}
+              solarForecast={solarForecast}
+              semsTelemetry={semsTelemetry}
+              octopusSnapshot={octopusSnapshot}
+              haSnapshot={haSnapshot}
+              solarAutomationConfig={solarAutomationConfig}
             />
           </div>
         </div>
