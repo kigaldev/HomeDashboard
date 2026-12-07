@@ -49,7 +49,7 @@ export type PeriodInfo = {
 };
 
 export type DeviceRecommendation = {
-  device: "ev" | "washer" | "dishwasher" | "heating";
+  device: "ev" | "washer" | "dishwasher" | "heating" | "pool";
   title: string;
   icon: string;
   status: "optimal" | "recommended" | "avoid" | "wait";
@@ -187,6 +187,7 @@ export function getEnergyRecommendations(
   washer: DeviceRecommendation;
   dishwasher: DeviceRecommendation;
   heating: DeviceRecommendation;
+  pool: DeviceRecommendation;
   batteryStrategy: BatteryStrategy;
   generalSummary: string;
 } {
@@ -307,7 +308,22 @@ export function getEnergyRecommendations(
     estimatedCost: `Radiador 1,5 kW con sol: ${electricSurplusCostPerHour} €/h · Caldera gas: ~${boilerCostPerHour} €/h`,
   };
 
-  // 5. Estrategia nocturna de batería GoodWe 8,3 kWh
+  // 5. Piscina Climatizada (solo recomendación de programación horaria en cuadro)
+  const tMax = todayWeather?.tMax ?? 15;
+  const isPoolSolarWindow = periodInfo.hour >= 11 && periodInfo.hour < 16;
+  const pool: DeviceRecommendation = {
+    device: "pool",
+    title: "Piscina Climatizada (Programación)",
+    icon: "🏊",
+    status: isPoolSolarWindow && (hasModerateSurplus || isSunnyWeather) ? "optimal" : "recommended",
+    statusLabel: isPoolSolarWindow ? "Franja solar óptima" : "Programar 11:00–15:30",
+    statusColor: isPoolSolarWindow ? "#34c759" : "#0071e3",
+    bestHours: "Depuradora: 11:00–15:30 · Climatizador: 11:30–15:00",
+    tip: `Programa el temporizador del cuadro en las horas centrales de sol Sureste y máxima temperatura exterior (${tMax}°C hoy) para maximizar el rendimiento de la bomba de calor y cubrirla con placas (coste excedente ${tariffPrices.surplus.toFixed(2)} €/kWh) en vez de red.`,
+    estimatedCost: `~${(4 * tariffPrices.surplus).toFixed(2)} € ciclo solar (4 kWh) vs ~${(4 * tariffPrices.p1).toFixed(2)} € en Punta`,
+  };
+
+  // 6. Estrategia nocturna de batería GoodWe 8,3 kWh
   const roundTripEfficiency = 0.88;
   const effectiveNightChargeCost = tariffPrices.p3 / roundTripEfficiency; // ~0.166 €/kWh
   const savingVsP1 = Number((tariffPrices.p1 - effectiveNightChargeCost).toFixed(3));
@@ -355,6 +371,7 @@ export function getEnergyRecommendations(
     washer,
     dishwasher,
     heating,
+    pool,
     batteryStrategy,
     generalSummary,
   };

@@ -244,3 +244,98 @@ export async function getSolarForecast(): Promise<SolarForecast | null> {
     return null;
   }
 }
+
+export type MultiDaySolarBar = {
+  date: string;
+  label: string;
+  generationKwh: number;
+  loadKwh: number;
+  exportKwh: number;
+  cloudCover?: number;
+};
+
+/**
+ * Obtiene histórico real de irradiancia solar en Salamanca (ayer, 7 días o 15 días) vía Open-Meteo
+ * para mostrar curvas y acumulados históricos incluso si SEMS+ está pendiente de credenciales.
+ */
+export async function getHistoricalSolarFromOpenMeteo(
+  range: "yesterday" | "7d" | "15d",
+  options?: { batteryCapacityKwh?: number; minReserveSoc?: number },
+): Promise<{
+  hourlyCurve: DailyEnergyCurvePoint[];
+  dailyBars: MultiDaySolarBar[];
+  totalGenerationKwh: number;
+  periodLabel: string;
+} | null> {
+  const pastDays = range === "yesterday" ? 2 : range === "7d" ? 7 : 15;
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}` +
+    `&hourly=global_tilted_irradiance,cloud_cover` +
+    `&tilt=${TILT_DEG}&azimuth=${AZIMUTH_DEG}` +
+    `&timezone=Europe%2FMadrid&past_days=${pastDays}&forecast_days=1`;
+
+  try {
+    const res = await fetch(url, {
+      next: { revalidate: 1800 },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const times: string[] = j?.hourly?.time ?? [];
+    const gti: number[] = j?.hourly?.global_tilted_irradiance ?? [];
+    const cloud: number[] = j?.hourly?.cloud_cover ?? [];
+    if (times.length === 0) return null;
+
+    const full = buildSolarForecastFromOpenMeteo(times, gti, cloud, PLACE);
+    // El último día de past_days + forecast_days=1 es hoy; el penúltimo es ayer
+    const pastOnly = full.days.slice(0, -1);
+
+    if (range === "yesterday") {
+      const yDay = pastOnly[pastOnly.length - 1] ?? full.days[0];
+      const yForecast: SolarForecast = {
+        ...full,
+        days: [yDay],
+        todayHourly: yDay.hours,
+        todayTotalKwh: yDay.totalKwh,
+      };
+      const hourlyCurve = buildDailyEnergyCurve(yForecast, {
+        batteryCapacityKwh: options?.batteryCapacityKwh,
+        minReserveSoc: options?.minReserveSoc,
+      });
+      return {
+        hourlyCurve,
+        dailyBars: [],
+        totalGenerationKwh: yDay.totalKwh,
+        periodLabel: `Ayer (${yDay.date})`,
+      };
+    }
+
+    const sliceCount = range === "7d" ? 7 : 15;
+    const selectedDays = pastOnly.slice(-sliceCount);
+    const dailyBars: MultiDaySolarBar[] = selectedDays.map((d) => {
+      const estLoadKwh = 16.5;
+      const exportKwh = Number(Math.max(0, d.totalKwh - Math.min(d.totalKwh, estLoadKwh * 0.72)).toFixed(1));
+      return {
+        date: d.date,
+        label: `${d.date.slice(8, 10)}/${d.date.slice(5, 7)}`,
+        generationKwh: d.totalKwh,
+        loadKwh: estLoadKwh,
+        exportKwh,
+        cloudCover: d.avgCloudCover,
+      };
+    });
+
+    const totalGenerationKwh = Number(
+      dailyBars.reduce((sum, b) => sum + b.generationKwh, 0).toFixed(1),
+    );
+
+    return {
+      hourlyCurve: [],
+      dailyBars,
+      totalGenerationKwh,
+      periodLabel: range === "7d" ? "Últimos 7 días" : "Últimos 15 días",
+    };
+  } catch {
+    return null;
+  }
+}

@@ -10,8 +10,13 @@ import type {
   SmartPlugConfig,
 } from "@/lib/repo";
 import type { DayWeather } from "@/lib/weather";
-import { buildDailyEnergyCurve, type SolarForecast } from "@/lib/solarForecast";
-import type { SemsResult } from "@/lib/sems";
+import {
+  buildDailyEnergyCurve,
+  type SolarForecast,
+  type DailyEnergyCurvePoint,
+  type MultiDaySolarBar,
+} from "@/lib/solarForecast";
+import type { SemsResult, SolarHistoryRange } from "@/lib/sems";
 import type { OctopusResult } from "@/lib/octopus";
 import type { HomeAssistantSnapshot, DomoticDeviceId, GoodWeMode } from "@/lib/homeAssistant";
 import { getEnergyRecommendations, SOLAR_PLANT_CONFIG } from "@/lib/energyShared";
@@ -19,8 +24,9 @@ import {
   toggleDomoticDeviceAction,
   setGoodWeModeAction,
   updateSolarAutomationConfigAction,
+  getSolarPeriodDataAction,
 } from "@/app/actions";
-import { SemsGenerationStorageChart } from "./ChartsLazy";
+import { SemsGenerationStorageChart, SolarMultiDayChart } from "./ChartsLazy";
 import { TipsModule } from "./TipsModule";
 
 const FALLBACK_PLUGS: SmartPlugConfig[] = [
@@ -68,28 +74,6 @@ const FALLBACK_PLUGS: SmartPlugConfig[] = [
     status: "pending",
     autoSolar: true,
   },
-  {
-    id: "pool_pump",
-    name: "Depuradora Piscina",
-    brandModel: "Cuadro piscina",
-    haEntityId: "switch.piscina_depuradora",
-    maxWatts: 1000,
-    maxAmps: 6,
-    solarPriority: 4,
-    status: "pending",
-    autoSolar: false,
-  },
-  {
-    id: "pool_heater",
-    name: "Climatizador Piscina",
-    brandModel: "Cuadro piscina",
-    haEntityId: "switch.piscina_climatizador",
-    maxWatts: 2200,
-    maxAmps: 12,
-    solarPriority: 5,
-    status: "pending",
-    autoSolar: false,
-  },
 ];
 
 export function SolarOptimizationModule({
@@ -116,6 +100,15 @@ export function SolarOptimizationModule({
   solarAutomationConfig?: SolarAutomationConfig | null;
 }) {
   const [subTab, setSubTab] = useState<"sems" | "control" | "setup" | "tips">("sems");
+  const [chartRange, setChartRange] = useState<SolarHistoryRange>("today");
+  const [periodData, setPeriodData] = useState<{
+    source: "sems-real" | "open-meteo-estimated";
+    periodLabel: string;
+    hourlyCurve: DailyEnergyCurvePoint[];
+    dailyBars: MultiDaySolarBar[];
+    totalGenerationKwh: number;
+  } | null>(null);
+  const [isLoadingPeriod, startPeriodTransition] = useTransition();
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<string | null>(null);
   const [editingPlugId, setEditingPlugId] = useState<SmartPlugConfig["id"] | null>(null);
@@ -146,7 +139,25 @@ export function SolarOptimizationModule({
   }, [solarAutomationConfig]);
 
   const live = haSnapshot?.goodweLive ?? semsTelemetry?.data ?? null;
-  const plugs = cfg.smartPlugs?.length ? cfg.smartPlugs : FALLBACK_PLUGS;
+  const plugs = (cfg.smartPlugs?.length ? cfg.smartPlugs : FALLBACK_PLUGS).filter(
+    (p) => p.id !== "pool_pump" && p.id !== "pool_heater",
+  );
+
+  const handleSelectRange = (range: SolarHistoryRange) => {
+    setChartRange(range);
+    if (range === "today") {
+      setPeriodData(null);
+      return;
+    }
+    startPeriodTransition(async () => {
+      try {
+        const res = await getSolarPeriodDataAction(range);
+        setPeriodData(res);
+      } catch {
+        setPeriodData(null);
+      }
+    });
+  };
 
   const recs = getEnergyRecommendations(
     energyContracts,
@@ -185,10 +196,10 @@ export function SolarOptimizationModule({
     liveLoadKw: live ? live.houseLoadW / 1000 : undefined,
   });
 
-  const currentSoc = live?.batterySoc ?? dailyCurve[Math.max(0, Math.min(23, nowHourMadrid))]?.batterySoc ?? 35;
-  const currentPvKw = live ? live.pvPowerW / 1000 : dailyCurve[Math.max(0, Math.min(23, nowHourMadrid))]?.pvKw ?? 0;
-  const currentLoadKw = live ? live.houseLoadW / 1000 : dailyCurve[Math.max(0, Math.min(23, nowHourMadrid))]?.loadKw ?? 0.6;
-  const currentGridKw = live ? live.gridPowerW / 1000 : dailyCurve[Math.max(0, Math.min(23, nowHourMadrid))]?.gridKw ?? 0;
+  const currentSoc = live ? live.batterySoc : null;
+  const currentPvKw = live ? live.pvPowerW / 1000 : null;
+  const currentLoadKw = live ? live.houseLoadW / 1000 : null;
+  const currentGridKw = live ? live.gridPowerW / 1000 : null;
 
   const saveConfigPatch = (patch: Partial<SolarAutomationConfig>, okMsg = "Configuración guardada en base de datos.") => {
     setCfg((prev) => ({ ...prev, ...patch }));
@@ -267,7 +278,7 @@ export function SolarOptimizationModule({
                 fontSize: "0.8rem",
               }}
             >
-              <span style={{ color: "var(--apple-text-secondary)" }}>🐙 Solar Wallet: </span>
+              <span style={{ color: "var(--apple-text-secondary)" }}>🐙 Solar Wallet (Real): </span>
               <strong style={{ color: "#30d158" }}>{octopusSnapshot.data.solarWalletEur.toFixed(2)} €</strong>
             </div>
           )}
@@ -346,8 +357,8 @@ export function SolarOptimizationModule({
                 </h3>
                 <p style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
                   {live
-                    ? `Datos en vivo (${haSnapshot?.goodweLive ? "GoodWe Local · Home Assistant" : "GoodWe SEMS+ Cloud"})`
-                    : "Estimación horaria en vivo (Open-Meteo Salamanca · 5,94 kWp Sureste) — conectando telemetría SEMS+"}
+                    ? `Datos reales en vivo (${haSnapshot?.goodweLive ? "GoodWe Local · Home Assistant" : "GoodWe SEMS+ Cloud"})`
+                    : "Sin telemetría real de GoodWe SEMS+ todavía (revisa el aviso inferior)"}
                 </p>
               </div>
               <span
@@ -355,24 +366,47 @@ export function SolarOptimizationModule({
                   fontSize: "0.7rem",
                   padding: "0.14rem 0.55rem",
                   borderRadius: "var(--radius-full)",
-                  background: live ? "rgba(48, 209, 88, 0.16)" : "rgba(255, 159, 10, 0.16)",
-                  color: live ? "#30d158" : "#ff9f0a",
+                  background: live ? "rgba(48, 209, 88, 0.16)" : "rgba(255, 69, 58, 0.16)",
+                  color: live ? "#30d158" : "var(--apple-red)",
                   fontWeight: 700,
                 }}
               >
-                {live ? "🟢 En vivo" : "🌤️ Simulación horaria real"}
+                {live ? "🟢 GoodWe Real" : "⚠️ GoodWe sin conexión"}
               </span>
             </div>
+
+            {!live && semsTelemetry?.error && (
+              <div
+                style={{
+                  marginBottom: "0.9rem",
+                  padding: "0.75rem 1rem",
+                  borderRadius: "var(--radius-md)",
+                  background: "rgba(255, 69, 58, 0.1)",
+                  border: "1px solid rgba(255, 69, 58, 0.35)",
+                  fontSize: "0.78rem",
+                  color: "#ffb4ae",
+                  lineHeight: 1.45,
+                }}
+              >
+                <strong>⚠️ GoodWe SEMS+ rechazó el acceso:</strong> {semsTelemetry.error}. Comprueba que <code>SEMS_ACCOUNT</code> y <code>SEMS_PASSWORD</code> coinciden exactamente con tu login en <code>semsportal.com</code> (en cuanto valide, el ID de planta se autodescubre y verás tu % real de batería).
+              </div>
+            )}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "0.85rem" }}>
               {/* Placas PV */}
               <div style={{ padding: "1rem", borderRadius: "var(--radius-lg)", background: "var(--apple-surface-secondary)", border: "1px solid rgba(255, 159, 10, 0.35)" }}>
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#ff9f0a", textTransform: "uppercase" }}>☀️ Generación PV</div>
                 <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#ff9f0a", marginTop: "0.25rem" }}>
-                  {currentPvKw.toFixed(2)} <span style={{ fontSize: "0.85rem" }}>kW</span>
+                  {currentPvKw !== null ? (
+                    <>
+                      {currentPvKw.toFixed(2)} <span style={{ fontSize: "0.85rem" }}>kW</span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: "1.15rem", color: "var(--apple-text-secondary)" }}>— kW</span>
+                  )}
                 </div>
                 <div style={{ fontSize: "0.73rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem" }}>
-                  {live ? `Hoy: ${live.todayGenerationKwh.toFixed(1)} kWh` : solarForecast ? `Prev. hoy: ${solarForecast.todayTotalKwh.toFixed(1)} kWh` : "11 × 540 W"}
+                  {live ? `Hoy real: ${live.todayGenerationKwh.toFixed(1)} kWh` : solarForecast ? `Prev. hoy: ~${solarForecast.todayTotalKwh.toFixed(1)} kWh` : "11 × 540 W"}
                 </div>
               </div>
 
@@ -381,14 +415,16 @@ export function SolarOptimizationModule({
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#30d158", textTransform: "uppercase" }}>
                   🔋 Batería ({cfg.batteryCapacityKwh ?? 8.3} kWh)
                 </div>
-                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "#30d158", marginTop: "0.25rem" }}>
-                  {currentSoc}%
+                <div style={{ fontSize: "1.6rem", fontWeight: 800, color: currentSoc !== null ? "#30d158" : "var(--apple-text-secondary)", marginTop: "0.25rem" }}>
+                  {currentSoc !== null ? `${currentSoc}%` : "— %"}
                 </div>
                 <div style={{ width: "100%", height: "7px", background: "rgba(255,255,255,0.08)", borderRadius: "999px", overflow: "hidden", marginTop: "0.35rem" }}>
-                  <div style={{ width: `${currentSoc}%`, height: "100%", background: currentSoc <= 25 ? "#ff9f0a" : "#30d158", transition: "width 0.4s ease" }} />
+                  <div style={{ width: `${currentSoc ?? 0}%`, height: "100%", background: (currentSoc ?? 0) <= 25 ? "#ff9f0a" : "#30d158", transition: "width 0.4s ease" }} />
                 </div>
                 <div style={{ fontSize: "0.71rem", color: "var(--apple-text-secondary)", marginTop: "0.25rem" }}>
-                  ~{(((currentSoc - (cfg.minReserveSoc ?? 20)) / 100) * (cfg.batteryCapacityKwh ?? 8.3)).toFixed(1)} kWh útiles disponibles
+                  {currentSoc !== null
+                    ? `~${Math.max(0, ((currentSoc - (cfg.minReserveSoc ?? 20)) / 100) * (cfg.batteryCapacityKwh ?? 8.3)).toFixed(1)} kWh útiles disponibles`
+                    : "Esperando conexión SEMS+ / HA"}
                 </div>
               </div>
 
@@ -396,7 +432,13 @@ export function SolarOptimizationModule({
               <div style={{ padding: "1rem", borderRadius: "var(--radius-lg)", background: "var(--apple-surface-secondary)", border: "1px solid rgba(10, 132, 255, 0.35)" }}>
                 <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--apple-blue)", textTransform: "uppercase" }}>🏠 Consumo Casa</div>
                 <div style={{ fontSize: "1.6rem", fontWeight: 800, color: "var(--apple-text)", marginTop: "0.25rem" }}>
-                  {currentLoadKw.toFixed(2)} <span style={{ fontSize: "0.85rem" }}>kW</span>
+                  {currentLoadKw !== null ? (
+                    <>
+                      {currentLoadKw.toFixed(2)} <span style={{ fontSize: "0.85rem" }}>kW</span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: "1.15rem", color: "var(--apple-text-secondary)" }}>— kW</span>
+                  )}
                 </div>
                 <div style={{ fontSize: "0.73rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem" }}>
                   Potencia máx: {recs.periodInfo.powerPeriod === "P2" ? `${recs.tariffPrices.powerP2Kw} kW (Valle)` : `${recs.tariffPrices.powerP1Kw} kW (Día)`}
@@ -410,14 +452,30 @@ export function SolarOptimizationModule({
                   style={{
                     fontSize: "1.6rem",
                     fontWeight: 800,
-                    color: currentGridKw < -0.05 ? "#30d158" : currentGridKw > 0.05 ? "var(--apple-orange)" : "var(--apple-text)",
+                    color:
+                      currentGridKw === null
+                        ? "var(--apple-text-secondary)"
+                        : currentGridKw < -0.05
+                        ? "#30d158"
+                        : currentGridKw > 0.05
+                        ? "var(--apple-orange)"
+                        : "var(--apple-text)",
                     marginTop: "0.25rem",
                   }}
                 >
-                  {currentGridKw < 0 ? `+${Math.abs(currentGridKw).toFixed(2)}` : currentGridKw.toFixed(2)} <span style={{ fontSize: "0.85rem" }}>kW</span>
+                  {currentGridKw !== null ? (
+                    <>
+                      {currentGridKw < 0 ? `+${Math.abs(currentGridKw).toFixed(2)}` : currentGridKw.toFixed(2)}{" "}
+                      <span style={{ fontSize: "0.85rem" }}>kW</span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: "1.15rem" }}>— kW</span>
+                  )}
                 </div>
                 <div style={{ fontSize: "0.73rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem" }}>
-                  {currentGridKw < -0.05
+                  {currentGridKw === null
+                    ? `Excedentes: ${recs.tariffPrices.surplus.toFixed(2)} €/kWh`
+                    : currentGridKw < -0.05
                     ? `Vertiendo a ${recs.tariffPrices.surplus.toFixed(2)} €/kWh`
                     : currentGridKw > 0.05
                     ? `Comprando a ${recs.periodInfo.priceKwh.toFixed(3)} €/kWh`
@@ -427,41 +485,85 @@ export function SolarOptimizationModule({
             </div>
           </div>
 
-          {/* Gráfico de Generación y Almacenamiento estilo SEMS+ */}
+          {/* Gráfico de Generación y Almacenamiento estilo SEMS+ con selector de periodo */}
           <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
               <div>
                 <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
-                  📈 Curva Diaria de Generación y Almacenamiento (estilo SEMS+)
+                  📈 Generación y Almacenamiento ({chartRange === "today" ? "Hoy · 24h" : periodData?.periodLabel || "Cargando..."})
                 </h3>
                 <p style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
-                  Evolución 24h de placas PV (kW), consumo del hogar (kW), nivel de batería (% SoC) e intercambio con red Octopus
+                  {chartRange === "today" || chartRange === "yesterday"
+                    ? "Curva 24h de placas PV (kW), consumo (kW), batería (% SoC) e intercambio con red"
+                    : `Histórico acumulado: ${periodData ? `${periodData.totalGenerationKwh.toFixed(1)} kWh generados` : "..."} (${periodData?.source === "sems-real" ? "datos reales SEMS+" : "irradiancia histórica Open-Meteo Salamanca"})`}
                 </p>
               </div>
 
-              {solarForecast && (
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-                  {solarForecast.days.map((d) => (
-                    <div
-                      key={d.date}
-                      style={{
-                        padding: "0.3rem 0.65rem",
-                        borderRadius: "var(--radius-md)",
-                        background: "var(--apple-surface-secondary)",
-                        border: "1px solid var(--apple-border)",
-                        fontSize: "0.74rem",
-                      }}
-                    >
-                      <span style={{ color: "var(--apple-text-secondary)" }}>{d.label}: </span>
-                      <strong style={{ color: "#ff9f0a" }}>{d.totalKwh.toFixed(1)} kWh</strong>
-                      <span style={{ color: "var(--apple-text-tertiary)", marginLeft: "0.25rem" }}>({d.avgCloudCover}%☁️)</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {/* Selector de periodo: Hoy / Ayer / 7 días / 15 días */}
+              <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
+                {(
+                  [
+                    { id: "today", label: "Hoy" },
+                    { id: "yesterday", label: "Ayer" },
+                    { id: "7d", label: "7 días" },
+                    { id: "15d", label: "15 días" },
+                  ] as { id: SolarHistoryRange; label: string }[]
+                ).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={isLoadingPeriod}
+                    onClick={() => handleSelectRange(r.id)}
+                    style={{
+                      padding: "0.28rem 0.7rem",
+                      borderRadius: "var(--radius-full)",
+                      fontSize: "0.75rem",
+                      fontWeight: chartRange === r.id ? 700 : 500,
+                      background: chartRange === r.id ? "var(--apple-blue)" : "rgba(255,255,255,0.06)",
+                      color: chartRange === r.id ? "#fff" : "var(--apple-text-secondary)",
+                      border: chartRange === r.id ? "1px solid var(--apple-blue)" : "1px solid var(--apple-border)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <SemsGenerationStorageChart data={dailyCurve} />
+            {isLoadingPeriod ? (
+              <div style={{ height: 290, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--apple-text-secondary)", fontSize: "0.85rem" }}>
+                Cargando datos del periodo seleccionado...
+              </div>
+            ) : chartRange === "today" ? (
+              <SemsGenerationStorageChart data={dailyCurve} />
+            ) : chartRange === "yesterday" ? (
+              <SemsGenerationStorageChart data={periodData?.hourlyCurve ?? dailyCurve} />
+            ) : (
+              <SolarMultiDayChart data={periodData?.dailyBars ?? []} />
+            )}
+
+            {/* Previsión próximos 3 días */}
+            {solarForecast && (
+              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", marginTop: "0.85rem" }}>
+                {solarForecast.days.map((d) => (
+                  <div
+                    key={d.date}
+                    style={{
+                      padding: "0.3rem 0.65rem",
+                      borderRadius: "var(--radius-md)",
+                      background: "var(--apple-surface-secondary)",
+                      border: "1px solid var(--apple-border)",
+                      fontSize: "0.74rem",
+                    }}
+                  >
+                    <span style={{ color: "var(--apple-text-secondary)" }}>Previsión {d.label}: </span>
+                    <strong style={{ color: "#ff9f0a" }}>{d.totalKwh.toFixed(1)} kWh</strong>
+                    <span style={{ color: "var(--apple-text-tertiary)", marginLeft: "0.25rem" }}>({d.avgCloudCover}%☁️)</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Estrategia nocturna de batería */}
             <div
@@ -491,7 +593,7 @@ export function SolarOptimizationModule({
               {recs.generalSummary}
             </p>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(225px, 1fr))", gap: "0.75rem" }}>
-              {[recs.ev, recs.heating, recs.washer, recs.dishwasher].map((rec) => (
+              {[recs.ev, recs.heating, recs.pool, recs.washer, recs.dishwasher].map((rec) => (
                 <div
                   key={rec.device}
                   style={{
@@ -529,7 +631,7 @@ export function SolarOptimizationModule({
                   🔌 Tus Enchufes Inteligentes & Cargas Controlables
                 </h3>
                 <p style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
-                  Configura tus 3 enchufes Wi-Fi (coche 10 A + 2 radiadores), Cecotec Ready Warm y piscina. Pulsa ⚙️ para editar cada dispositivo.
+                  Configura tus 3 enchufes Wi-Fi (coche 10 A + 2 radiadores) y tu Cecotec Ready Warm. Pulsa ⚙️ para editar cada dispositivo.
                 </p>
               </div>
 
@@ -821,7 +923,6 @@ export function SolarOptimizationModule({
                   { key: "autoSurplusRadiators", label: `Encender radiadores Wi-Fi solo con excedente > ${cfg.surplusThresholdW} W` },
                   { key: "autoNightBatteryCharge", label: "Activar carga batería en Valle P3 si mañana < 10 kWh" },
                   { key: "protectValleyPowerLimit", label: `Proteger potencia nocturna P2 (3,3 kW · EV máx. ${cfg.evMaxAmps} A)` },
-                  { key: "poolInterlockEnabled", label: "Enclavamiento piscina (depuradora siempre activa con climatizador)" },
                 ] as const
               ).map((rule) => (
                 <label key={rule.key} style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" }}>

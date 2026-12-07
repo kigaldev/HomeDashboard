@@ -2318,10 +2318,6 @@ export function EconomyModule({
                       key: "protectValleyPowerLimit",
                       label: `Proteger potencia nocturna P2 (3,3 kW · coche máx. ${autoCfg.evMaxAmps} A)`,
                     },
-                    {
-                      key: "poolInterlockEnabled",
-                      label: "Enclavamiento piscina (depuradora siempre activa con climatizador)",
-                    },
                   ] as const
                 ).map((rule) => {
                   const checked = Boolean(autoCfg[rule.key]);

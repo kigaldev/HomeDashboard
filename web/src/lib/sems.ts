@@ -17,6 +17,17 @@ export type SemsResult = {
   error: string | null;
 };
 
+export type SolarHistoryRange = "today" | "yesterday" | "7d" | "15d";
+
+export type SemsMultiDayBar = {
+  date: string;
+  label: string;
+  generationKwh: number;
+  loadKwh: number;
+  exportKwh: number;
+  cloudCover?: number;
+};
+
 const CACHE_TTL_MS = 3 * 60 * 1000;
 const g = globalThis as unknown as {
   __semsCache?: { at: number; result: SemsResult };
@@ -40,17 +51,104 @@ function parsePowerWatts(val: unknown): number {
   return 0;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function semsLogin(): Promise<{
+  ok: boolean;
+  apiGateway?: string;
+  tokenHeader?: string;
+  stationId?: string;
+  error?: string;
+}> {
+  const account = process.env.SEMS_ACCOUNT?.trim();
+  const pwd = process.env.SEMS_PASSWORD?.trim();
+  const configuredStationId = process.env.SEMS_STATION_ID?.trim() || "";
+  const initialBase = (process.env.SEMS_API_BASE?.trim() || "https://www.semsportal.com/api/").replace(/\/+$/, "/");
+
+  if (!account || !pwd) {
+    return { ok: false, error: "Falta SEMS_ACCOUNT o SEMS_PASSWORD" };
+  }
+
+  const loginRes = await fetch(`${initialBase}v1/Common/CrossLogin`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Token: BASE_CLIENT_HEADER,
+    },
+    body: JSON.stringify({ account, pwd }),
+    signal: AbortSignal.timeout(8000),
+    cache: "no-store",
+  });
+
+  if (!loginRes.ok) {
+    return { ok: false, error: `SEMS login HTTP ${loginRes.status}` };
+  }
+
+  const loginJson = (await loginRes.json()) as {
+    code?: number;
+    msg?: string;
+    api?: string;
+    data?: Record<string, unknown>;
+  };
+
+  if (loginJson.code !== 0 || !loginJson.data) {
+    return {
+      ok: false,
+      error: `${loginJson.msg || "Credenciales de SEMS+ rechazadas"} (código ${loginJson.code ?? "?"})`,
+    };
+  }
+
+  const apiGateway = (loginJson.api || initialBase).replace(/\/+$/, "/");
+  const tokenHeader = JSON.stringify({
+    version: "v2.1.0",
+    client: "ios",
+    language: "en",
+    timestamp: loginJson.data.timestamp ?? Date.now(),
+    uid: loginJson.data.uid ?? "",
+    token: loginJson.data.token ?? "",
+  });
+
+  // Auto-descubrir el powerStationId GUID real si el configurado está vacío o no es un UUID de 36 caracteres
+  let stationId = configuredStationId;
+  if (!UUID_RE.test(stationId)) {
+    try {
+      const listRes = await fetch(`${apiGateway}v2/PowerStation/GetPowerStationByUser`, {
+        method: "POST",
+        headers: { "content-type": "application/json", Token: tokenHeader },
+        body: JSON.stringify({ page_index: 1, page_size: 10 }),
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      });
+      if (listRes.ok) {
+        const listJson = (await listRes.json()) as {
+          code?: number;
+          data?: { list?: { id?: string; powerstation_id?: string }[] } | { id?: string }[];
+        };
+        const arr = Array.isArray(listJson.data) ? listJson.data : listJson.data?.list ?? [];
+        const firstId = arr[0]?.id ?? (arr[0] as { powerstation_id?: string } | undefined)?.powerstation_id;
+        if (firstId) stationId = firstId;
+      }
+    } catch {
+      // mantener stationId configurado
+    }
+  }
+
+  if (!stationId) {
+    return { ok: false, error: "No se encontró ninguna planta asociada a tu cuenta SEMS+" };
+  }
+
+  return { ok: true, apiGateway, tokenHeader, stationId };
+}
+
 /**
  * Conector Cloud de lectura para GoodWe SEMS / SEMS+ Portal.
- * Requiere SEMS_ACCOUNT, SEMS_PASSWORD y SEMS_STATION_ID en las variables de entorno.
+ * Requiere SEMS_ACCOUNT y SEMS_PASSWORD (SEMS_STATION_ID se autodescubre si no es un UUID).
  */
 export async function getSemsTelemetry(): Promise<SemsResult> {
   const account = process.env.SEMS_ACCOUNT?.trim();
   const pwd = process.env.SEMS_PASSWORD?.trim();
-  const stationId = process.env.SEMS_STATION_ID?.trim();
-  const initialBase = (process.env.SEMS_API_BASE?.trim() || "https://www.semsportal.com/api/").replace(/\/+$/, "/");
 
-  if (!account || !pwd || !stationId) {
+  if (!account || !pwd) {
     return { configured: false, data: null, error: null };
   }
 
@@ -59,55 +157,18 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
   }
 
   try {
-    // 1. CrossLogin para obtener gateway regional y token
-    const loginRes = await fetch(`${initialBase}v1/Common/CrossLogin`, {
+    const auth = await semsLogin();
+    if (!auth.ok || !auth.apiGateway || !auth.tokenHeader || !auth.stationId) {
+      return { configured: true, data: null, error: auth.error || "Error autenticando en SEMS+" };
+    }
+
+    const detailRes = await fetch(`${auth.apiGateway}v2/PowerStation/GetMonitorDetailByPowerstationId`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Token: BASE_CLIENT_HEADER,
+        Token: auth.tokenHeader,
       },
-      body: JSON.stringify({ account, pwd }),
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-
-    if (!loginRes.ok) {
-      return { configured: true, data: null, error: `SEMS login HTTP ${loginRes.status}` };
-    }
-
-    const loginJson = (await loginRes.json()) as {
-      code?: number;
-      msg?: string;
-      api?: string;
-      data?: Record<string, unknown>;
-    };
-
-    if (loginJson.code !== 0 || !loginJson.data) {
-      return {
-        configured: true,
-        data: null,
-        error: loginJson.msg || "Credenciales de SEMS+ rechazadas",
-      };
-    }
-
-    const apiGateway = (loginJson.api || initialBase).replace(/\/+$/, "/");
-    const tokenHeader = JSON.stringify({
-      version: "v2.1.0",
-      client: "ios",
-      language: "en",
-      timestamp: loginJson.data.timestamp ?? Date.now(),
-      uid: loginJson.data.uid ?? "",
-      token: loginJson.data.token ?? "",
-    });
-
-    // 2. Telemetría en vivo de la planta
-    const detailRes = await fetch(`${apiGateway}v2/PowerStation/GetMonitorDetailByPowerstationId`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Token: tokenHeader,
-      },
-      body: JSON.stringify({ powerStationId: stationId }),
+      body: JSON.stringify({ powerStationId: auth.stationId }),
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });
@@ -124,9 +185,7 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
         kpi?: { pac?: number; power?: number; month_generation?: number };
         powerflow?: {
           pv?: string | number;
-          pvStatus?: number;
           load?: string | number;
-          loadStatus?: number;
           grid?: string | number;
           gridStatus?: number;
           bettery?: string | number;
@@ -134,6 +193,7 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
           betteryStatus?: number;
           soc?: number;
         };
+        inverter?: { invert_full?: { soc?: number } }[];
       };
     };
 
@@ -150,12 +210,10 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
     const pvPowerW = parsePowerWatts(pf.pv ?? kpi.pac);
     const houseLoadW = parsePowerWatts(pf.load);
 
-    // gridStatus: 1 = exportando, -1 = importando (o signo directo según versión SEMS)
     const rawGridW = parsePowerWatts(pf.grid);
     const gridPowerW =
       pf.gridStatus === 1 ? -Math.abs(rawGridW) : pf.gridStatus === -1 ? Math.abs(rawGridW) : rawGridW;
 
-    // betteryStatus: 2 / -1 = descargando, 3 / 1 = cargando
     const rawBatW = parsePowerWatts(pf.bettery ?? pf.battery);
     const batteryPowerW =
       pf.betteryStatus === 2 || pf.betteryStatus === -1
@@ -164,7 +222,8 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
         ? Math.abs(rawBatW)
         : rawBatW;
 
-    const batterySoc = Math.max(0, Math.min(100, Number(pf.soc ?? 0)));
+    const rawSoc = pf.soc ?? detailJson.data.inverter?.[0]?.invert_full?.soc ?? 0;
+    const batterySoc = Math.max(0, Math.min(100, Number(rawSoc)));
     const todayGenerationKwh = Number(Number(kpi.power ?? 0).toFixed(2));
     const statusCode = detailJson.data.info?.status;
     const inverterStatus = statusCode === 1 ? "En línea" : statusCode === 2 ? "En espera" : "Conectado";
@@ -191,6 +250,59 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
       configured: true,
       data: null,
       error: err instanceof Error ? err.message : "Error conectando con SEMS+",
+    };
+  }
+}
+
+/**
+ * Obtiene histórico real de generación diaria desde SEMS+ (7 o 15 días) cuando el login es válido.
+ */
+export async function getSemsDailyBars(daysCount: 7 | 15): Promise<{
+  ok: boolean;
+  bars: SemsMultiDayBar[];
+  error: string | null;
+}> {
+  try {
+    const auth = await semsLogin();
+    if (!auth.ok || !auth.apiGateway || !auth.tokenHeader || !auth.stationId) {
+      return { ok: false, bars: [], error: auth.error || "SEMS+ no autenticado" };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const res = await fetch(`${auth.apiGateway}v2/PowerStationMonitor/GetPowerStationPowerAndIncomeByDay`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Token: auth.tokenHeader },
+      body: JSON.stringify({ id: auth.stationId, date: today, range: 2 }),
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (!res.ok) return { ok: false, bars: [], error: `SEMS history HTTP ${res.status}` };
+
+    const json = (await res.json()) as {
+      code?: number;
+      data?: { p?: { d?: string; p?: number; c?: number; e?: number }[] };
+    };
+    const rows = json?.data?.p ?? [];
+    if (rows.length === 0) return { ok: false, bars: [], error: "SEMS+ no devolvió histórico diario" };
+
+    const bars: SemsMultiDayBar[] = rows.slice(-daysCount).map((r) => {
+      const dateStr = String(r.d || "");
+      const label = dateStr.length >= 10 ? `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}` : dateStr;
+      return {
+        date: dateStr,
+        label,
+        generationKwh: Number(Number(r.p ?? 0).toFixed(2)),
+        loadKwh: Number(Number(r.c ?? 0).toFixed(2)),
+        exportKwh: Number(Number(r.e ?? 0).toFixed(2)),
+      };
+    });
+
+    return { ok: true, bars, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      bars: [],
+      error: err instanceof Error ? err.message : "Error leyendo histórico SEMS+",
     };
   }
 }

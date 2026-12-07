@@ -33,3 +33,7 @@ export const SemsGenerationStorageChart = dynamic(
   () => import("./Charts").then((m) => m.SemsGenerationStorageChart),
   { ssr: false, loading: Placeholder },
 );
+export const SolarMultiDayChart = dynamic(
+  () => import("./Charts").then((m) => m.SolarMultiDayChart),
+  { ssr: false, loading: Placeholder },
+);

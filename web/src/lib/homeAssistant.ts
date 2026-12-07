@@ -118,30 +118,6 @@ export function buildDefaultDevices(): DomoticDeviceState[] {
       targetTempC: null,
       subtitle: "Wi-Fi (Tuya Local) · Apoyo solar",
     },
-    {
-      id: "pool_pump",
-      name: "Depuradora Piscina",
-      icon: "💧",
-      category: "pool",
-      entityId: e.poolPump,
-      powerEntityId: e.poolPumpPower,
-      isOn: false,
-      available: false,
-      powerW: null,
-      subtitle: "Filtración solar · Requerida para climatizador",
-    },
-    {
-      id: "pool_heater",
-      name: "Climatizador Piscina",
-      icon: "🏊",
-      category: "pool",
-      entityId: e.poolHeater,
-      powerEntityId: e.poolHeaterPower,
-      isOn: false,
-      available: false,
-      powerW: null,
-      subtitle: "Con enclavamiento de seguridad con depuradora",
-    },
   ];
 }
 

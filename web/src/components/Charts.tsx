@@ -19,7 +19,7 @@ import {
   YAxis,
 } from "recharts";
 import type { MonthlyEvolutionItem } from "@/lib/repo";
-import type { SolarHourPoint, DailyEnergyCurvePoint } from "@/lib/solarForecast";
+import type { SolarHourPoint, DailyEnergyCurvePoint, MultiDaySolarBar } from "@/lib/solarForecast";
 
 // Mismos acentos que las variables --apple-* de globals.css
 // (los atributos SVG de Recharts no resuelven var() de forma fiable).
@@ -456,6 +456,61 @@ export function SemsGenerationStorageChart({
             dot={false}
           />
         </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function SolarMultiDayChart({
+  data,
+}: {
+  data: MultiDaySolarBar[];
+}) {
+  return (
+    <div style={{ width: "100%", height: 290 }} role="img" aria-label="Histórico diario de generación solar y consumo">
+      <ResponsiveContainer>
+        <BarChart data={data} margin={{ top: 14, right: 12, left: -12, bottom: 0 }}>
+          <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.07)" />
+          <XAxis dataKey="label" tick={tickStyle} axisLine={false} tickLine={false} />
+          <YAxis
+            tick={tickStyle}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(v: number) => `${Math.round(Number(v))}kWh`}
+          />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            cursor={{ fill: "rgba(255,255,255,0.05)" }}
+            formatter={(value: unknown, name: unknown) => {
+              const key = String(name);
+              const num = Number(value);
+              if (key === "generationKwh") return [`${num.toFixed(1)} kWh`, "☀️ Generación PV"];
+              if (key === "loadKwh") return [`${num.toFixed(1)} kWh`, "🏠 Consumo Casa"];
+              if (key === "exportKwh") return [`${num.toFixed(1)} kWh`, "🔌 Excedentes (0,07 €)"];
+              return [`${num.toFixed(1)} kWh`, key];
+            }}
+            labelFormatter={(label: unknown, payload: readonly { payload?: MultiDaySolarBar }[]) => {
+              const b = payload?.[0]?.payload;
+              return b
+                ? `${b.date}${b.cloudCover != null ? ` · ${b.cloudCover}% nubes` : ""}`
+                : String(label);
+            }}
+          />
+          <Legend
+            wrapperStyle={{ fontSize: 12, paddingTop: 6 }}
+            formatter={(val: string) => {
+              const map: Record<string, string> = {
+                generationKwh: "☀️ Generación PV (kWh)",
+                loadKwh: "🏠 Consumo (kWh)",
+                exportKwh: "🔌 Excedentes (kWh)",
+              };
+              return map[val] ?? val;
+            }}
+          />
+          <Bar dataKey="generationKwh" name="generationKwh" fill="#ff9f0a" radius={[5, 5, 0, 0]} />
+          <Bar dataKey="loadKwh" name="loadKwh" fill="#0a84ff" radius={[5, 5, 0, 0]} />
+          <Bar dataKey="exportKwh" name="exportKwh" fill="#30d158" radius={[5, 5, 0, 0]} />
+        </BarChart>
       </ResponsiveContainer>
     </div>
   );

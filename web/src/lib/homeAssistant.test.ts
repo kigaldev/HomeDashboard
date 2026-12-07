@@ -2,15 +2,13 @@ import { describe, it, expect } from "vitest";
 import { mapHomeAssistantStates, buildDefaultDevices } from "./homeAssistant";
 
 describe("homeAssistant state mapping", () => {
-  it("buildDefaultDevices expone los 6 dispositivos domóticos previstos", () => {
+  it("buildDefaultDevices expone los 4 dispositivos domóticos configurables (3 enchufes + Cecotec)", () => {
     const devices = buildDefaultDevices();
     expect(devices.map((d) => d.id)).toEqual([
       "ev_charger",
       "radiator_1",
       "radiator_2",
       "cecotec",
-      "pool_pump",
-      "pool_heater",
     ]);
   });
 

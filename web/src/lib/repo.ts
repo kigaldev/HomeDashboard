@@ -2329,28 +2329,6 @@ export const DEFAULT_SMART_PLUGS: SmartPlugConfig[] = [
     status: "pending",
     autoSolar: true,
   },
-  {
-    id: "pool_pump",
-    name: "Depuradora Piscina",
-    brandModel: "Cuadro piscina (pendiente)",
-    haEntityId: "switch.piscina_depuradora",
-    maxWatts: 1000,
-    maxAmps: 6,
-    solarPriority: 4,
-    status: "pending",
-    autoSolar: false,
-  },
-  {
-    id: "pool_heater",
-    name: "Climatizador Piscina",
-    brandModel: "Cuadro piscina (pendiente)",
-    haEntityId: "switch.piscina_climatizador",
-    maxWatts: 2200,
-    maxAmps: 12,
-    solarPriority: 5,
-    status: "pending",
-    autoSolar: false,
-  },
 ];
 
 export const DEFAULT_SOLAR_AUTOMATION_CONFIG: SolarAutomationConfig = {
@@ -2375,7 +2353,13 @@ export async function getSolarAutomationConfig(): Promise<SolarAutomationConfig>
     );
     if (!row?.value) return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG };
     const parsed = JSON.parse(row.value) as Partial<SolarAutomationConfig>;
-    return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG, ...parsed };
+    const merged: SolarAutomationConfig = { ...DEFAULT_SOLAR_AUTOMATION_CONFIG, ...parsed };
+    if (Array.isArray(merged.smartPlugs)) {
+      merged.smartPlugs = merged.smartPlugs.filter(
+        (p) => p.id !== "pool_pump" && p.id !== "pool_heater",
+      );
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SOLAR_AUTOMATION_CONFIG };
   }

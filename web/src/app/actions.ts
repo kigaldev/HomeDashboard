@@ -887,5 +887,60 @@ export async function updateSolarAutomationConfigAction(
   return { success: true, config: next };
 }
 
+export async function getSolarPeriodDataAction(range: "yesterday" | "7d" | "15d") {
+  const [{ getSemsDailyBars }, { getHistoricalSolarFromOpenMeteo }, { getSolarAutomationConfig }] =
+    await Promise.all([
+      import("@/lib/sems"),
+      import("@/lib/solarForecast"),
+      import("@/lib/repo"),
+    ]);
+
+  const cfg = await getSolarAutomationConfig();
+
+  if (range === "7d" || range === "15d") {
+    const semsHist = await getSemsDailyBars(range === "7d" ? 7 : 15);
+    if (semsHist.ok && semsHist.bars.length > 0) {
+      const totalGen = Number(
+        semsHist.bars.reduce((s, b) => s + b.generationKwh, 0).toFixed(1),
+      );
+      return {
+        source: "sems-real" as const,
+        periodLabel: range === "7d" ? "Últimos 7 días (SEMS+ Real)" : "Últimos 15 días (SEMS+ Real)",
+        hourlyCurve: [],
+        dailyBars: semsHist.bars,
+        totalGenerationKwh: totalGen,
+        semsError: null,
+      };
+    }
+
+    const est = await getHistoricalSolarFromOpenMeteo(range, {
+      batteryCapacityKwh: cfg.batteryCapacityKwh,
+      minReserveSoc: cfg.minReserveSoc,
+    });
+    return {
+      source: "open-meteo-estimated" as const,
+      periodLabel: est?.periodLabel ?? (range === "7d" ? "Últimos 7 días" : "Últimos 15 días"),
+      hourlyCurve: [],
+      dailyBars: est?.dailyBars ?? [],
+      totalGenerationKwh: est?.totalGenerationKwh ?? 0,
+      semsError: semsHist.error,
+    };
+  }
+
+  // range === "yesterday"
+  const est = await getHistoricalSolarFromOpenMeteo("yesterday", {
+    batteryCapacityKwh: cfg.batteryCapacityKwh,
+    minReserveSoc: cfg.minReserveSoc,
+  });
+  return {
+    source: "open-meteo-estimated" as const,
+    periodLabel: est?.periodLabel ?? "Ayer",
+    hourlyCurve: est?.hourlyCurve ?? [],
+    dailyBars: [],
+    totalGenerationKwh: est?.totalGenerationKwh ?? 0,
+    semsError: null,
+  };
+}
+
 
 
