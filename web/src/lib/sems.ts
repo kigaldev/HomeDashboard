@@ -85,13 +85,13 @@ async function semsLogin(): Promise<{
   }
 
   const loginJson = (await loginRes.json()) as {
-    code?: number;
+    code?: number | string;
     msg?: string;
     api?: string;
     data?: Record<string, unknown>;
   };
 
-  if (loginJson.code !== 0 || !loginJson.data) {
+  if (Number(loginJson.code) !== 0 || !loginJson.data) {
     return {
       ok: false,
       error: `${loginJson.msg || "Credenciales de SEMS+ rechazadas"} (código ${loginJson.code ?? "?"})`,
@@ -111,25 +111,41 @@ async function semsLogin(): Promise<{
   // Auto-descubrir el powerStationId GUID real si el configurado está vacío o no es un UUID de 36 caracteres
   let stationId = configuredStationId;
   if (!UUID_RE.test(stationId)) {
-    try {
-      const listRes = await fetch(`${apiGateway}v2/PowerStation/GetPowerStationByUser`, {
-        method: "POST",
-        headers: { "content-type": "application/json", Token: tokenHeader },
-        body: JSON.stringify({ page_index: 1, page_size: 10 }),
-        signal: AbortSignal.timeout(8000),
-        cache: "no-store",
-      });
-      if (listRes.ok) {
+    const discoveryEndpoints = [
+      { path: "v2/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
+      { path: "v3/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
+      { path: "v1/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
+      { path: "v2/PowerStationMonitor/QueryPowerStationMonitorForApp", body: { page_index: 1, page_size: 20 } },
+    ];
+    for (const ep of discoveryEndpoints) {
+      try {
+        const listRes = await fetch(`${apiGateway}${ep.path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", Token: tokenHeader },
+          body: JSON.stringify(ep.body),
+          signal: AbortSignal.timeout(8000),
+          cache: "no-store",
+        });
+        if (!listRes.ok) continue;
         const listJson = (await listRes.json()) as {
-          code?: number;
-          data?: { list?: { id?: string; powerstation_id?: string }[] } | { id?: string }[];
+          code?: number | string;
+          data?:
+            | { list?: { id?: string; powerstation_id?: string }[]; powerstation_id?: string }
+            | { id?: string; powerstation_id?: string }[];
         };
-        const arr = Array.isArray(listJson.data) ? listJson.data : listJson.data?.list ?? [];
-        const firstId = arr[0]?.id ?? (arr[0] as { powerstation_id?: string } | undefined)?.powerstation_id;
-        if (firstId) stationId = firstId;
+        if (Number(listJson.code) !== 0 || !listJson.data) continue;
+        const arr = Array.isArray(listJson.data) ? listJson.data : listJson.data.list ?? [];
+        const found =
+          arr[0]?.powerstation_id ||
+          arr[0]?.id ||
+          (!Array.isArray(listJson.data) ? listJson.data.powerstation_id : undefined);
+        if (found && UUID_RE.test(found)) {
+          stationId = found;
+          break;
+        }
+      } catch {
+        // probar siguiente endpoint
       }
-    } catch {
-      // mantener stationId configurado
     }
   }
 
@@ -162,23 +178,8 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
       return { configured: true, data: null, error: auth.error || "Error autenticando en SEMS+" };
     }
 
-    const detailRes = await fetch(`${auth.apiGateway}v2/PowerStation/GetMonitorDetailByPowerstationId`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Token: auth.tokenHeader,
-      },
-      body: JSON.stringify({ powerStationId: auth.stationId }),
-      signal: AbortSignal.timeout(8000),
-      cache: "no-store",
-    });
-
-    if (!detailRes.ok) {
-      return { configured: true, data: null, error: `SEMS monitor HTTP ${detailRes.status}` };
-    }
-
-    const detailJson = (await detailRes.json()) as {
-      code?: number;
+    type DetailPayload = {
+      code?: number | string;
       msg?: string;
       data?: {
         info?: { status?: number; stationname?: string };
@@ -194,14 +195,44 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
           soc?: number;
         };
         inverter?: { invert_full?: { soc?: number } }[];
-      };
+      } | null;
     };
 
-    if (detailJson.code !== 0 || !detailJson.data) {
+    let detailJson: DetailPayload | null = null;
+    for (const ver of ["v2", "v3"]) {
+      const detailRes = await fetch(`${auth.apiGateway}${ver}/PowerStation/GetMonitorDetailByPowerstationId`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Token: auth.tokenHeader,
+        },
+        body: JSON.stringify({ powerStationId: auth.stationId }),
+        signal: AbortSignal.timeout(8000),
+        cache: "no-store",
+      });
+
+      if (!detailRes.ok) {
+        if (ver === "v3") {
+          return { configured: true, data: null, error: `SEMS monitor HTTP ${detailRes.status}` };
+        }
+        continue;
+      }
+
+      const candidate = (await detailRes.json()) as DetailPayload;
+      detailJson = candidate;
+      if (Number(candidate.code) === 0 && candidate.data) {
+        break;
+      }
+    }
+
+    if (!detailJson || Number(detailJson.code) !== 0 || !detailJson.data) {
+      const okCodeButEmpty = detailJson && Number(detailJson.code) === 0 && !detailJson.data;
       return {
         configured: true,
         data: null,
-        error: detailJson.msg || "No se pudo leer la estación en SEMS+",
+        error: okCodeButEmpty
+          ? `Login SEMS+ correcto, pero la estación "${auth.stationId}" no devolvió datos. Verifica el UUID de 36 caracteres en semsportal.com o deja SEMS_STATION_ID vacío.`
+          : detailJson?.msg || "No se pudo leer la estación en SEMS+",
       };
     }
 
