@@ -183,18 +183,21 @@ export function SolarOptimizationModule({
       : null,
   );
 
-  // Curva 24h estilo SEMS+ (PV + Consumo + Batería % SoC + Red)
+  // Curva 24h estilo SEMS+: prioriza datos reales de SEMS+, con respaldo explícito de previsión Open-Meteo
+  const hasRealTodayCurve = Boolean(semsTelemetry?.dailyCurve && semsTelemetry.dailyCurve.length > 0);
   const nowHourMadrid = Number(
     new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hour12: false }).format(new Date()),
   );
-  const dailyCurve = buildDailyEnergyCurve(solarForecast, {
-    batteryCapacityKwh: cfg.batteryCapacityKwh ?? SOLAR_PLANT_CONFIG.batteryCapacityKwh,
-    minReserveSoc: cfg.minReserveSoc ?? 20,
-    liveNowHour: live ? nowHourMadrid : undefined,
-    liveSoc: live?.batterySoc,
-    livePvKw: live ? live.pvPowerW / 1000 : undefined,
-    liveLoadKw: live ? live.houseLoadW / 1000 : undefined,
-  });
+  const dailyCurve = hasRealTodayCurve
+    ? semsTelemetry!.dailyCurve!
+    : buildDailyEnergyCurve(solarForecast, {
+        batteryCapacityKwh: cfg.batteryCapacityKwh ?? SOLAR_PLANT_CONFIG.batteryCapacityKwh,
+        minReserveSoc: cfg.minReserveSoc ?? 20,
+        liveNowHour: live ? nowHourMadrid : undefined,
+        liveSoc: live?.batterySoc,
+        livePvKw: live ? live.pvPowerW / 1000 : undefined,
+        liveLoadKw: live ? live.houseLoadW / 1000 : undefined,
+      });
 
   const currentSoc = live ? live.batterySoc : null;
   const currentPvKw = live ? live.pvPowerW / 1000 : null;
@@ -489,9 +492,31 @@ export function SolarOptimizationModule({
           <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem", marginBottom: "0.85rem" }}>
               <div>
-                <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
-                  📈 Generación y Almacenamiento ({chartRange === "today" ? "Hoy · 24h" : periodData?.periodLabel || "Cargando..."})
-                </h3>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
+                    📈 Generación y Almacenamiento ({chartRange === "today" ? "Hoy · 24h" : periodData?.periodLabel || "Cargando..."})
+                  </h3>
+                  <span
+                    style={{
+                      fontSize: "0.68rem",
+                      padding: "0.1rem 0.5rem",
+                      borderRadius: "var(--radius-full)",
+                      background:
+                        (chartRange === "today" && hasRealTodayCurve) || periodData?.source === "sems-real"
+                          ? "rgba(48, 209, 88, 0.16)"
+                          : "rgba(255, 159, 10, 0.16)",
+                      color:
+                        (chartRange === "today" && hasRealTodayCurve) || periodData?.source === "sems-real"
+                          ? "#30d158"
+                          : "#ff9f0a",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {(chartRange === "today" && hasRealTodayCurve) || periodData?.source === "sems-real"
+                      ? "🟢 Datos Reales GoodWe SEMS+"
+                      : "🌤️ Estimación Open-Meteo (no es telemetría real)"}
+                  </span>
+                </div>
                 <p style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
                   {chartRange === "today" || chartRange === "yesterday"
                     ? "Curva 24h de placas PV (kW), consumo (kW), batería (% SoC) e intercambio con red"

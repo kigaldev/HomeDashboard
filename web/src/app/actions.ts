@@ -928,6 +928,23 @@ export async function getSolarPeriodDataAction(range: "yesterday" | "7d" | "15d"
   }
 
   // range === "yesterday"
+  const { getSemsDailyCurve } = await import("@/lib/sems");
+  const yDate = new Date();
+  yDate.setDate(yDate.getDate() - 1);
+  const yesterdayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(yDate);
+  const realYesterdayCurve = await getSemsDailyCurve(yesterdayStr).catch(() => null);
+  if (realYesterdayCurve && realYesterdayCurve.length > 0) {
+    const totalGen = Number(realYesterdayCurve.reduce((s, p) => s + p.pvKw, 0).toFixed(1));
+    return {
+      source: "sems-real" as const,
+      periodLabel: `Ayer (${yesterdayStr}) · SEMS+ Real`,
+      hourlyCurve: realYesterdayCurve,
+      dailyBars: [],
+      totalGenerationKwh: totalGen,
+      semsError: null,
+    };
+  }
+
   const est = await getHistoricalSolarFromOpenMeteo("yesterday", {
     batteryCapacityKwh: cfg.batteryCapacityKwh,
     minReserveSoc: cfg.minReserveSoc,
