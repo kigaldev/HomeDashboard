@@ -145,6 +145,9 @@ async function semsLogin(): Promise<SemsAuth> {
 
   if (!UUID_RE.test(stationId)) {
     const discoveryEndpoints = [
+      { path: "PowerStationMonitor/QueryPowerStationMonitorForApp", body: {} },
+      { path: "v1/PowerStationMonitor/QueryPowerStationMonitorForApp", body: {} },
+      { path: "v2/PowerStationMonitor/QueryPowerStationMonitorForApp", body: { status: "" } },
       {
         path: "v2/PowerStationMonitor/QueryPowerStationMonitor",
         body: { key: "", orderby: "", powerstation_type: "", powerstation_status: "", page_index: 1, page_size: 20 },
@@ -152,7 +155,6 @@ async function semsLogin(): Promise<SemsAuth> {
       { path: "v2/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
       { path: "v3/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
       { path: "v1/PowerStation/GetPowerStationByUser", body: { page_index: 1, page_size: 20 } },
-      { path: "v2/PowerStationMonitor/QueryPowerStationMonitorForApp", body: { page_index: 1, page_size: 20 } },
     ];
     for (const ep of discoveryEndpoints) {
       try {
@@ -163,11 +165,13 @@ async function semsLogin(): Promise<SemsAuth> {
           signal: AbortSignal.timeout(8000),
           cache: "no-store",
         });
-        discoveryTried.push(`${ep.path}:${listRes.status}`);
-        if (!listRes.ok) continue;
+        if (!listRes.ok) {
+          discoveryTried.push(`${ep.path}:HTTP${listRes.status}`);
+          continue;
+        }
         const listJson = (await listRes.json()) as { code?: number | string; data?: unknown };
-        if (Number(listJson.code) !== 0 || !listJson.data) continue;
-        const found = findStationUuid(listJson.data);
+        const found = Number(listJson.code) === 0 && listJson.data ? findStationUuid(listJson.data) : null;
+        discoveryTried.push(`${ep.path}:code=${listJson.code ?? "?"}:uuid=${Boolean(found)}`);
         if (found) {
           stationId = found;
           break;
