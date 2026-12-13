@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "node:crypto";
+import { getSetting, setSetting } from "./repo";
 import type { DailyEnergyCurvePoint } from "./solarForecast";
 
 export type SolarLiveTelemetry = {
@@ -35,9 +36,23 @@ export type SemsMultiDayBar = {
 };
 
 const SEMSPLUS_BASE = "https://semsplus.goodwe.com/web/sems";
+const SEMS_SESSION_SETTING_KEY = "sems_plus_session_v1";
 const CACHE_TTL_MS = 2 * 60 * 1000;
+const SESSION_TTL_MS = 6 * 60 * 60 * 1000; // 6h reutilizando token en DB para evitar logins repetidos en Vercel
+const ERROR_COOLDOWN_MS = 90 * 1000;
+
+type SemsDiagMeta = {
+  sessionSource: "memory" | "db" | "fresh_login" | "none";
+  region: string | null;
+  stationName: string | null;
+  stationUuid: string | null;
+  errorCode: string | null;
+  translationCode: string | null;
+};
+
 const g = globalThis as unknown as {
-  __semsCache?: { at: number; result: SemsResult };
+  __semsCache?: { at: number; result: SemsResult; meta: SemsDiagMeta };
+  __semsErrorCooldown?: { at: number; result: SemsResult; meta: SemsDiagMeta };
 };
 
 type SemsPlusStation = {
@@ -51,12 +66,23 @@ type SemsPlusStation = {
   pSystem?: number;
 };
 
+type CachedSemsSession = {
+  at: number;
+  credFingerprint: string;
+  tokenHeader: string;
+  region: string;
+  station: SemsPlusStation;
+};
+
 type SemsPlusSession = {
   ok: boolean;
+  source?: "db" | "fresh_login";
   tokenHeader?: string;
   region?: string;
   station?: SemsPlusStation;
   error?: string;
+  errorCode?: string | null;
+  translationCode?: string | null;
 };
 
 function encodeSemsPlusPassword(plain: string): string {
@@ -64,7 +90,70 @@ function encodeSemsPlusPassword(plain: string): string {
   return Buffer.from(md5Hex).toString("base64");
 }
 
-async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
+function makeCredFingerprint(account: string, pwd: string): string {
+  return crypto.createHash("sha256").update(`${account}:${pwd}`).digest("hex").slice(0, 16);
+}
+
+function formatSemsError(json: {
+  code?: string | number;
+  translationCode?: string;
+  errorMsg?: string;
+  description?: string;
+}): string {
+  const code = String(json.code ?? "?");
+  const tCode = json.translationCode || "";
+  const msg = (json.errorMsg || json.description || "").trim();
+
+  if (code === "U0216" || tCode === "account_lock_tip") {
+    const mins = /^\d+$/.test(msg) ? msg : "10";
+    return `Cuenta bloqueada temporalmente por GoodWe (${mins} min) tras varios intentos fallidos o contraseña distinta en Vercel (código ${code})`;
+  }
+  if (tCode === "code_fault_tip") {
+    return `Contraseña incorrecta en SEMS+ (te quedan ${msg || "?"} intentos; código ${code})`;
+  }
+  if (code === "U0122" || tCode === "server_account_incorrect") {
+    return `Usuario o servidor incorrecto en SEMS+ (código ${code})`;
+  }
+  return `${msg || "Credenciales de SEMS+ rechazadas"} (código ${code}${tCode ? ` · ${tCode}` : ""})`;
+}
+
+async function loadCachedSession(credFingerprint: string): Promise<CachedSemsSession | null> {
+  try {
+    const raw = await getSetting(SEMS_SESSION_SETTING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSemsSession;
+    if (
+      !parsed ||
+      parsed.credFingerprint !== credFingerprint ||
+      !parsed.tokenHeader ||
+      !parsed.station?.id ||
+      Date.now() - Number(parsed.at || 0) > SESSION_TTL_MS
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function saveCachedSession(session: CachedSemsSession): Promise<void> {
+  try {
+    await setSetting(SEMS_SESSION_SETTING_KEY, JSON.stringify(session));
+  } catch {
+    // Nunca romper telemetría si la caché de settings falla
+  }
+}
+
+async function clearCachedSession(): Promise<void> {
+  try {
+    await setSetting(SEMS_SESSION_SETTING_KEY, "");
+  } catch {
+    // ignorar
+  }
+}
+
+async function semsPlusLoginAndDiscover(forceFreshLogin = false): Promise<SemsPlusSession> {
   const account = process.env.SEMS_ACCOUNT?.trim();
   const pwd = process.env.SEMS_PASSWORD?.trim();
   const configuredStationId = process.env.SEMS_STATION_ID?.trim() || "";
@@ -73,31 +162,55 @@ async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
     return { ok: false, error: "Falta SEMS_ACCOUNT o SEMS_PASSWORD" };
   }
 
-  // 1. Login en SEMS+ (semsplus.goodwe.com) con pwd = base64(md5_hex(pwd))
+  const credFingerprint = makeCredFingerprint(account, pwd);
+
+  // 0. Reutilizar sesión persistida en DB (evita que cold-starts de Vercel disparen cross-login cada vez)
+  if (!forceFreshLogin) {
+    const cached = await loadCachedSession(credFingerprint);
+    if (cached) {
+      return {
+        ok: true,
+        source: "db",
+        tokenHeader: cached.tokenHeader,
+        region: cached.region,
+        station: cached.station,
+      };
+    }
+  }
+
+  // 1. Login en SEMS+ (semsplus.goodwe.com) con el mismo payload del cliente web oficial
   const loginRes = await fetch(`${SEMSPLUS_BASE}/sems-user/api/v1/auth/cross-login`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       Accept: "application/json, */*;q=0.5",
-      token: JSON.stringify({ version: "v2.1.0", client: "web", language: "en" }),
+      token: JSON.stringify({
+        uid: "",
+        timestamp: 0,
+        token: "",
+        client: "semsPlusWeb",
+        version: "",
+        language: "en",
+      }),
     },
     body: JSON.stringify({
       account,
       pwd: encodeSemsPlusPassword(pwd),
       isChinese: false,
       agreement: 1,
-      isLocal: true,
+      isLocal: false,
     }),
     signal: AbortSignal.timeout(8000),
     cache: "no-store",
   });
 
   if (!loginRes.ok) {
-    return { ok: false, error: `SEMS+ login HTTP ${loginRes.status}` };
+    return { ok: false, error: `SEMS+ login HTTP ${loginRes.status}`, errorCode: String(loginRes.status) };
   }
 
   const loginJson = (await loginRes.json()) as {
     code?: string | number;
+    translationCode?: string;
     description?: string;
     errorMsg?: string;
     data?: Record<string, unknown>;
@@ -106,7 +219,9 @@ async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
   if (loginJson.code !== "00000" || !loginJson.data) {
     return {
       ok: false,
-      error: `${loginJson.errorMsg || loginJson.description || "Credenciales de SEMS+ rechazadas"} (código ${loginJson.code ?? "?"})`,
+      error: formatSemsError(loginJson),
+      errorCode: loginJson.code != null ? String(loginJson.code) : null,
+      translationCode: loginJson.translationCode ?? null,
     };
   }
 
@@ -127,11 +242,12 @@ async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
   });
 
   if (!pageRes.ok) {
-    return { ok: false, error: `SEMS+ stations HTTP ${pageRes.status}` };
+    return { ok: false, error: `SEMS+ stations HTTP ${pageRes.status}`, errorCode: String(pageRes.status) };
   }
 
   const pageJson = (await pageRes.json()) as {
     code?: string | number;
+    translationCode?: string;
     description?: string;
     errorMsg?: string;
     data?: { dataList?: SemsPlusStation[] };
@@ -144,6 +260,8 @@ async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
       tokenHeader,
       region,
       error: pageJson.errorMsg || "No se encontró ninguna planta en tu cuenta SEMS+",
+      errorCode: pageJson.code != null ? String(pageJson.code) : null,
+      translationCode: pageJson.translationCode ?? null,
     };
   }
 
@@ -155,81 +273,175 @@ async function semsPlusLoginAndDiscover(): Promise<SemsPlusSession> {
           (s.name || "").toLowerCase() === configuredStationId.toLowerCase()),
     ) ?? list[0];
 
-  return { ok: true, tokenHeader, region, station };
+  await saveCachedSession({
+    at: Date.now(),
+    credFingerprint,
+    tokenHeader,
+    region,
+    station,
+  });
+
+  return { ok: true, source: "fresh_login", tokenHeader, region, station };
 }
 
-/**
- * Conector Cloud oficial-compatible para GoodWe SEMS+ (semsplus.goodwe.com).
- * Devuelve telemetría real en vivo (PV, consumo casa, % batería, flujo de red y kWh hoy).
- */
-export async function getSemsTelemetry(): Promise<SemsResult> {
+async function fetchSemsFlow(tokenHeader: string, stationId: string) {
+  const flowRes = await fetch(
+    `${SEMSPLUS_BASE}/sems-plant/api/stations/flow?stationId=${encodeURIComponent(stationId)}`,
+    {
+      method: "GET",
+      headers: {
+        "content-type": "application/json",
+        Accept: "application/json, */*;q=0.5",
+        token: tokenHeader,
+      },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    },
+  );
+
+  if (!flowRes.ok) {
+    return { ok: false as const, status: flowRes.status, json: null };
+  }
+
+  const json = (await flowRes.json()) as {
+    code?: string | number;
+    translationCode?: string;
+    errorMsg?: string;
+    description?: string;
+    data?: {
+      id?: string;
+      name?: string;
+      status?: string | number;
+      flows?: {
+        pSystem?: string[];
+        pBat?: string[];
+        pGrid?: string[];
+      };
+      pSystem?: number; // kW PV
+      pAc?: number;
+      pBat?: number; // kW Batería
+      pGrid?: number; // kW Red
+      soc?: number; // % Batería
+      pConsum?: number; // kW Consumo Casa
+      refreshTime?: string;
+    };
+  };
+
+  return { ok: true as const, status: flowRes.status, json };
+}
+
+async function getSemsTelemetryInternal(): Promise<{ result: SemsResult; meta: SemsDiagMeta }> {
   const account = process.env.SEMS_ACCOUNT?.trim();
   const pwd = process.env.SEMS_PASSWORD?.trim();
 
   if (!account || !pwd) {
-    return { configured: false, data: null, error: null };
+    return {
+      result: { configured: false, data: null, error: null },
+      meta: { sessionSource: "none", region: null, stationName: null, stationUuid: null, errorCode: null, translationCode: null },
+    };
   }
 
   if (g.__semsCache && Date.now() - g.__semsCache.at < CACHE_TTL_MS) {
-    return g.__semsCache.result;
+    return {
+      result: g.__semsCache.result,
+      meta: { ...g.__semsCache.meta, sessionSource: "memory" },
+    };
+  }
+
+  if (g.__semsErrorCooldown && Date.now() - g.__semsErrorCooldown.at < ERROR_COOLDOWN_MS) {
+    return {
+      result: g.__semsErrorCooldown.result,
+      meta: g.__semsErrorCooldown.meta,
+    };
   }
 
   try {
-    const session = await semsPlusLoginAndDiscover();
+    let session = await semsPlusLoginAndDiscover(false);
     if (!session.ok || !session.tokenHeader || !session.station) {
-      return { configured: true, data: null, error: session.error || "Error autenticando en SEMS+" };
+      const result: SemsResult = {
+        configured: true,
+        data: null,
+        error: session.error || "Error autenticando en SEMS+",
+      };
+      const meta: SemsDiagMeta = {
+        sessionSource: "none",
+        region: session.region ?? null,
+        stationName: session.station?.name ?? null,
+        stationUuid: session.station?.id ?? null,
+        errorCode: session.errorCode ?? null,
+        translationCode: session.translationCode ?? null,
+      };
+      if (session.errorCode === "U0216" || session.translationCode === "account_lock_tip") {
+        g.__semsErrorCooldown = { at: Date.now(), result, meta };
+      }
+      return { result, meta };
+    }
+
+    let flowResp = await fetchSemsFlow(session.tokenHeader, session.station.id);
+
+    // Si el token cacheado en DB caducó, re-autenticar una única vez
+    if (
+      session.source === "db" &&
+      (!flowResp.ok || flowResp.json?.code !== "00000" || !flowResp.json?.data)
+    ) {
+      await clearCachedSession();
+      session = await semsPlusLoginAndDiscover(true);
+      if (!session.ok || !session.tokenHeader || !session.station) {
+        const result: SemsResult = {
+          configured: true,
+          data: null,
+          error: session.error || "Error renovando sesión en SEMS+",
+        };
+        const meta: SemsDiagMeta = {
+          sessionSource: "none",
+          region: session.region ?? null,
+          stationName: null,
+          stationUuid: null,
+          errorCode: session.errorCode ?? null,
+          translationCode: session.translationCode ?? null,
+        };
+        if (session.errorCode === "U0216" || session.translationCode === "account_lock_tip") {
+          g.__semsErrorCooldown = { at: Date.now(), result, meta };
+        }
+        return { result, meta };
+      }
+      flowResp = await fetchSemsFlow(session.tokenHeader, session.station.id);
+    }
+
+    if (!flowResp.ok || !flowResp.json) {
+      return {
+        result: { configured: true, data: null, error: `SEMS+ flow HTTP ${flowResp.status}` },
+        meta: {
+          sessionSource: session.source ?? "fresh_login",
+          region: session.region ?? null,
+          stationName: session.station.name ?? null,
+          stationUuid: session.station.id,
+          errorCode: String(flowResp.status),
+          translationCode: null,
+        },
+      };
+    }
+
+    const flowJson = flowResp.json;
+    if (flowJson.code !== "00000" || !flowJson.data) {
+      return {
+        result: {
+          configured: true,
+          data: null,
+          error: flowJson.errorMsg || flowJson.description || "SEMS+ no devolvió datos de flujo",
+        },
+        meta: {
+          sessionSource: session.source ?? "fresh_login",
+          region: session.region ?? null,
+          stationName: session.station.name ?? null,
+          stationUuid: session.station.id,
+          errorCode: flowJson.code != null ? String(flowJson.code) : null,
+          translationCode: flowJson.translationCode ?? null,
+        },
+      };
     }
 
     const station = session.station;
-    const flowRes = await fetch(
-      `${SEMSPLUS_BASE}/sems-plant/api/stations/flow?stationId=${encodeURIComponent(station.id)}`,
-      {
-        method: "GET",
-        headers: {
-          "content-type": "application/json",
-          Accept: "application/json, */*;q=0.5",
-          token: session.tokenHeader,
-        },
-        signal: AbortSignal.timeout(8000),
-        cache: "no-store",
-      },
-    );
-
-    if (!flowRes.ok) {
-      return { configured: true, data: null, error: `SEMS+ flow HTTP ${flowRes.status}` };
-    }
-
-    const flowJson = (await flowRes.json()) as {
-      code?: string | number;
-      errorMsg?: string;
-      description?: string;
-      data?: {
-        id?: string;
-        name?: string;
-        status?: string | number;
-        flows?: {
-          pSystem?: string[];
-          pBat?: string[];
-          pGrid?: string[];
-        };
-        pSystem?: number; // kW PV
-        pAc?: number;
-        pBat?: number; // kW Batería
-        pGrid?: number; // kW Red
-        soc?: number; // % Batería
-        pConsum?: number; // kW Consumo Casa
-        refreshTime?: string;
-      };
-    };
-
-    if (flowJson.code !== "00000" || !flowJson.data) {
-      return {
-        configured: true,
-        data: null,
-        error: flowJson.errorMsg || flowJson.description || "SEMS+ no devolvió datos de flujo",
-      };
-    }
-
     const d = flowJson.data;
     const flows = d.flows ?? {};
 
@@ -277,15 +489,37 @@ export async function getSemsTelemetry(): Promise<SemsResult> {
       error: null,
     };
 
-    g.__semsCache = { at: Date.now(), result };
-    return result;
+    const meta: SemsDiagMeta = {
+      sessionSource: session.source ?? "fresh_login",
+      region: session.region ?? null,
+      stationName: d.name || station.name || null,
+      stationUuid: station.id,
+      errorCode: null,
+      translationCode: null,
+    };
+
+    g.__semsCache = { at: Date.now(), result, meta };
+    g.__semsErrorCooldown = undefined;
+    return { result, meta };
   } catch (err) {
     return {
-      configured: true,
-      data: null,
-      error: err instanceof Error ? err.message : "Error conectando con SEMS+",
+      result: {
+        configured: true,
+        data: null,
+        error: err instanceof Error ? err.message : "Error conectando con SEMS+",
+      },
+      meta: { sessionSource: "none", region: null, stationName: null, stationUuid: null, errorCode: null, translationCode: null },
     };
   }
+}
+
+/**
+ * Conector Cloud oficial-compatible para GoodWe SEMS+ (semsplus.goodwe.com).
+ * Devuelve telemetría real en vivo (PV, consumo casa, % batería, flujo de red y kWh hoy).
+ */
+export async function getSemsTelemetry(): Promise<SemsResult> {
+  const { result } = await getSemsTelemetryInternal();
+  return result;
 }
 
 export async function getSemsDailyCurve(_dateStr: string): Promise<DailyEnergyCurvePoint[] | null> {
@@ -302,22 +536,28 @@ export async function getSemsDailyBars(_daysCount: 7 | 15): Promise<{
 
 /** Diagnóstico seguro (sin exponer contraseñas ni tokens) para /api/solar/status. */
 export async function getSemsDiagnostics() {
-  const session = await semsPlusLoginAndDiscover();
-  const telemetry = await getSemsTelemetry();
+  const account = process.env.SEMS_ACCOUNT?.trim() || "";
+  const pwd = process.env.SEMS_PASSWORD?.trim() || "";
+  const { result, meta } = await getSemsTelemetryInternal();
   return {
     platform: "semsplus.goodwe.com",
-    envConfigured: Boolean(process.env.SEMS_ACCOUNT && process.env.SEMS_PASSWORD),
-    loginOk: session.ok,
-    region: session.region ?? null,
-    stationName: session.station?.name ?? null,
-    stationUuid: session.station?.id ?? null,
-    hasRealTelemetry: Boolean(telemetry.data),
-    batterySoc: telemetry.data?.batterySoc ?? null,
-    pvPowerW: telemetry.data?.pvPowerW ?? null,
-    houseLoadW: telemetry.data?.houseLoadW ?? null,
-    gridPowerW: telemetry.data?.gridPowerW ?? null,
-    todayGenerationKwh: telemetry.data?.todayGenerationKwh ?? null,
-    updatedAt: telemetry.data?.updatedAt ?? null,
-    error: telemetry.error ?? session.error ?? null,
+    envConfigured: Boolean(account && pwd),
+    accountLength: account.length,
+    passwordLength: pwd.length,
+    loginOk: Boolean(result.data),
+    sessionSource: meta.sessionSource,
+    region: meta.region,
+    stationName: meta.stationName,
+    stationUuid: meta.stationUuid,
+    hasRealTelemetry: Boolean(result.data),
+    batterySoc: result.data?.batterySoc ?? null,
+    pvPowerW: result.data?.pvPowerW ?? null,
+    houseLoadW: result.data?.houseLoadW ?? null,
+    gridPowerW: result.data?.gridPowerW ?? null,
+    todayGenerationKwh: result.data?.todayGenerationKwh ?? null,
+    updatedAt: result.data?.updatedAt ?? null,
+    errorCode: meta.errorCode,
+    translationCode: meta.translationCode,
+    error: result.error,
   };
 }

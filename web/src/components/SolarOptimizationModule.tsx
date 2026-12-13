@@ -391,7 +391,7 @@ export function SolarOptimizationModule({
                   lineHeight: 1.45,
                 }}
               >
-                <strong>⚠️ GoodWe SEMS+ rechazó el acceso:</strong> {semsTelemetry.error}. Comprueba que <code>SEMS_ACCOUNT</code> y <code>SEMS_PASSWORD</code> coinciden exactamente con tu login en <code>semsportal.com</code> (en cuanto valide, el ID de planta se autodescubre y verás tu % real de batería).
+                <strong>⚠️ GoodWe SEMS+ rechazó el acceso:</strong> {semsTelemetry.error}. Comprueba que <code>SEMS_ACCOUNT</code> y <code>SEMS_PASSWORD</code> en Vercel coinciden exactamente con tu login en <code>semsplus.goodwe.com</code> (en cuanto valide, el ID de planta se autodescubre y verás tu % real de batería).
               </div>
             )}
 
