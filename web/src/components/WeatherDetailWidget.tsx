@@ -232,6 +232,7 @@ export function WeatherDetailWidget({
                 {traffic.durationMinutes} min
               </span>
               <span
+                suppressHydrationWarning
                 style={{
                   fontSize: "0.72rem",
                   fontWeight: 700,
@@ -245,7 +246,7 @@ export function WeatherDetailWidget({
                   gap: "0.25rem",
                 }}
               >
-                🏁 Llegada: ~{new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" }).format(new Date(Date.now() + (traffic.durationMinutes || 12) * 60000))}
+                🏁 Llegada: ~{new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }).format(new Date(Date.now() + (traffic.durationMinutes || 12) * 60000))}
               </span>
               <span style={{ display: "block", fontSize: "0.64rem", color: "var(--apple-text-tertiary)", marginTop: "0.1rem" }}>
                 {traffic.delayMinutes > 0 ? `+${traffic.delayMinutes} min retención` : "Tiempo habitual"}

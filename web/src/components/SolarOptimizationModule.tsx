@@ -266,7 +266,7 @@ export function SolarOptimizationModule({
                 </span>
               </div>
               <p style={{ fontSize: "0.78rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.15rem" }}>
-                GoodWe {SOLAR_PLANT_CONFIG.inverterModel} · {cfg.plantPeakKwp ?? SOLAR_PLANT_CONFIG.peakKw} kWp Sureste · Batería {cfg.batteryCapacityKwh ?? SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh · Octopus Solar (0,07 € exced.)
+                {SOLAR_PLANT_CONFIG.inverterModel} · {cfg.plantPeakKwp ?? SOLAR_PLANT_CONFIG.peakKw} kWp Sureste · Batería {cfg.batteryCapacityKwh ?? SOLAR_PLANT_CONFIG.batteryCapacityKwh} kWh · Octopus Solar (0,07 € exced.)
               </p>
             </div>
           </div>
