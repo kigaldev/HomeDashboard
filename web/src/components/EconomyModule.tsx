@@ -2316,7 +2316,7 @@ export function EconomyModule({
                     },
                     {
                       key: "protectValleyPowerLimit",
-                      label: `Proteger potencia nocturna P2 (3,3 kW · coche máx. ${autoCfg.evMaxAmps} A)`,
+                      label: `Proteger potencia nocturna P2 (5,1 kW · coche máx. ${autoCfg.evMaxAmps} A)`,
                     },
                   ] as const
                 ).map((rule) => {

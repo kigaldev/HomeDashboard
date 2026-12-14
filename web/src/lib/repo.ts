@@ -1778,14 +1778,14 @@ export async function getEnergyContracts(): Promise<EnergyContract[]> {
       fixed_monthly_price: null,
       contract_date: "2026-12-05",
       active: true,
-      notes: "Octopus Solar 2.0TD: P1 Punta 0,244 €/kWh · P2 Llano 0,177 €/kWh · P3 Valle 0,146 €/kWh · Excedentes 0,070 €/kWh (Solar Wallet máx. 1.000 kWh/mes). Potencia contratada P1 5,1 kW / P2 3,3 kW. Planta: 11x540W (5,94 kWp Sureste) + GoodWe GW8K-EHA-G20 + Batería 8,3 kWh.",
+      notes: "Octopus Solar 2.0TD: P1 Punta 0,244 €/kWh · P2 Llano 0,177 €/kWh · P3 Valle 0,146 €/kWh · Excedentes 0,070 €/kWh (Solar Wallet máx. 1.000 kWh/mes). Potencia contratada P1 5,1 kW / P2 5,1 kW. Planta: 11x540W (5,94 kWp Sureste) + GoodWe GW8K-EHA-G20 + Batería 8,3 kWh.",
       metadata: {
         price_p1: 0.244,
         price_p2: 0.177,
         price_p3: 0.146,
         surplus_price_kwh: 0.07,
         contracted_power_p1_kw: 5.1,
-        contracted_power_p2_kw: 3.3,
+        contracted_power_p2_kw: 5.1,
         solar_wallet_max_kwh: 1000,
         peak_kwp: 5.94,
         battery_kwh: 8.3,
@@ -2276,6 +2276,7 @@ export type SolarAutomationConfig = {
   protectValleyPowerLimit: boolean;
   evMaxAmps: number;
   poolInterlockEnabled: boolean;
+  pushOpportunityAlerts?: boolean;
   plantPeakKwp?: number;
   batteryCapacityKwh?: number;
   minReserveSoc?: number;
@@ -2338,6 +2339,7 @@ export const DEFAULT_SOLAR_AUTOMATION_CONFIG: SolarAutomationConfig = {
   protectValleyPowerLimit: true,
   evMaxAmps: 10,
   poolInterlockEnabled: true,
+  pushOpportunityAlerts: true,
   plantPeakKwp: 5.94,
   batteryCapacityKwh: 8.3,
   minReserveSoc: 20,

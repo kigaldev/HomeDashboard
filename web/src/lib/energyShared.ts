@@ -23,7 +23,7 @@ export const OCTOPUS_SOLAR_DEFAULTS = {
   priceP3: 0.146,
   surplusPrice: 0.07,
   powerP1Kw: 5.1,
-  powerP2Kw: 3.3,
+  powerP2Kw: 5.1,
   powerPriceP1: 0.12,
   powerPriceP2: 0.12,
   solarWalletMaxKwh: 1000,

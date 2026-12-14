@@ -21,7 +21,7 @@ describe("solarAutopilot", () => {
       expect(res.shouldNotify).toBe(true);
     });
 
-    it("bloquea carga simultánea de batería si el coche está cargando (protección P2 3,3 kW)", () => {
+    it("bloquea carga simultánea de batería si el coche está cargando (protección P2 5,1 kW)", () => {
       const res = evaluateNightBatteryDecision({
         tomorrowKwh: 4.2,
         batterySoc: 30,
@@ -31,7 +31,7 @@ describe("solarAutopilot", () => {
       });
       expect(res.action).toBe("none");
       expect(res.shouldNotify).toBe(true);
-      expect(res.message).toContain("3,3 kW");
+      expect(res.message).toContain("5,1 kW");
     });
 
     it("mantiene modo general cuando mañana hay sol suficiente (>= 10 kWh)", () => {

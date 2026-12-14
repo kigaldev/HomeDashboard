@@ -2,6 +2,7 @@ import "server-only";
 import { getSolarForecast } from "./solarForecast";
 import { getSemsTelemetry, type SolarLiveTelemetry } from "./sems";
 import {
+  GOODWE_MODE_LABELS,
   getHomeAssistantSnapshot,
   setGoodWeOperationMode,
   toggleDomoticDevice,
@@ -9,7 +10,11 @@ import {
   type DomoticDeviceState,
   type GoodWeMode,
 } from "./homeAssistant";
-import { getSolarAutomationConfig, type SolarAutomationConfig } from "./repo";
+import { getEnergyContracts, getSolarAutomationConfig, type SolarAutomationConfig } from "./repo";
+import { extractTariffPrices } from "./energyShared";
+import { evaluateOpportunityAlert } from "./solarAlerts";
+import { claimAlertCooldown, isPushConfigured, sendPushToAll } from "./push";
+import { hourNow } from "./dates";
 
 export type NightDecision = {
   action: "set_mode" | "none";
@@ -26,7 +31,7 @@ export type SurplusDecision = {
 
 /**
  * Decisión pura nocturna (22:30h): evalúa si programar carga en Valle P3
- * según previsión solar de mañana, SoC actual y potencia nocturna P2 (3,3 kW).
+ * según previsión solar de mañana, SoC actual y potencia nocturna P2 (5,1 kW).
  */
 export function evaluateNightBatteryDecision(input: {
   tomorrowKwh: number | null;
@@ -51,7 +56,7 @@ export function evaluateNightBatteryDecision(input: {
       return {
         action: "none",
         shouldNotify: true,
-        message: `⚠️ Mañana previsión solar baja (${tomorrowKwh.toFixed(1)} kWh), pero el coche eléctrico está cargando. Para respetar tu potencia Valle P2 de 3,3 kW no se activa carga simultánea de batería.`,
+        message: `⚠️ Mañana previsión solar baja (${tomorrowKwh.toFixed(1)} kWh), pero el coche eléctrico está cargando. Para respetar tu potencia Valle P2 de 5,1 kW no se activa carga simultánea de batería.`,
       };
     }
 
@@ -69,7 +74,7 @@ export function evaluateNightBatteryDecision(input: {
       shouldNotify: true,
       message: haConnected
         ? `🌧️ Mañana previsión solar baja (${tomorrowKwh.toFixed(1)} kWh). Activado modo <b>Carga en Valle (Eco Charge)</b> en GoodWe (objetivo ${targetSoc}%, ahorrarás ~0,078 €/kWh frente a Punta P1).`
-        : `🌧️ Mañana previsión solar baja (${tomorrowKwh.toFixed(1)} kWh). Consejo: programa carga nocturna de la batería de 8,3 kWh en Valle P3 (00:00–08:00) al ${targetSoc}% desde SEMS+ (sin superar 2,2 kW por potencia P2 de 3,3 kW).`,
+        : `🌧️ Mañana previsión solar baja (${tomorrowKwh.toFixed(1)} kWh). Consejo: programa carga nocturna de la batería de 8,3 kWh en Valle P3 (00:00–08:00) al ${targetSoc}% desde SEMS+ (sin superar 2,2 kW por potencia P2 de 5,1 kW).`,
     };
   }
 
@@ -161,10 +166,20 @@ export async function runNightBatteryCheck(): Promise<{
   });
 
   let executed = false;
+  let message = decision.message;
+  let shouldNotify = decision.shouldNotify;
   if (decision.action === "set_mode" && decision.mode && ha?.connected) {
+    const targetLabel = GOODWE_MODE_LABELS[decision.mode];
+    const previous = ha.goodweMode;
+    if (previous && previous === targetLabel) {
+      // Ya está en el modo deseado: no se toca el inversor ni se avisa
+      return { executed: false, shouldNotify: decision.shouldNotify && decision.mode === "eco_charge", message };
+    }
     try {
       await setGoodWeOperationMode(decision.mode);
       executed = true;
+      shouldNotify = true;
+      message = `${decision.message}\n🔁 Cambio automático de modo: ${previous ?? "desconocido"} → ${targetLabel}.`;
     } catch (err) {
       return {
         executed: false,
@@ -174,11 +189,66 @@ export async function runNightBatteryCheck(): Promise<{
     }
   }
 
-  return {
-    executed,
-    shouldNotify: decision.shouldNotify,
-    message: decision.message,
-  };
+  return { executed, shouldNotify, message };
+}
+
+/**
+ * Al terminar el Valle (07:55) devuelve el inversor a Autoconsumo si se quedó en Carga en Valle,
+ * para no seguir comprando energía de red en Llano/Punta.
+ */
+export async function runMorningModeRestore(): Promise<{ executed: boolean; message: string | null }> {
+  const ha = await getHomeAssistantSnapshot(true).catch(() => null);
+  if (!ha?.connected) return { executed: false, message: null };
+  if (ha.goodweMode !== GOODWE_MODE_LABELS.eco_charge) return { executed: false, message: null };
+  try {
+    await setGoodWeOperationMode("general");
+    return {
+      executed: true,
+      message: `☀️ Fin del Valle P3: GoodWe vuelve automáticamente a ${GOODWE_MODE_LABELS.general} (autoconsumo con las placas).`,
+    };
+  } catch (err) {
+    return {
+      executed: false,
+      message: `⚠️ No pude volver a Autoconsumo tras el Valle: ${err instanceof Error ? err.message : String(err)}. Revísalo manualmente.`,
+    };
+  }
+}
+
+/**
+ * Detecta ventanas de excedente y envía un push (lavadora, coche...). Funciona solo con SEMS+,
+ * no necesita Home Assistant. Aplica enfriamiento para no repetir avisos.
+ */
+export async function runOpportunityPushCheck(): Promise<{ sent: boolean; message: string | null }> {
+  if (!isPushConfigured()) return { sent: false, message: null };
+  const [ha, sems, config, contracts] = await Promise.all([
+    getHomeAssistantSnapshot().catch(() => null),
+    getSemsTelemetry().catch(() => null),
+    getSolarAutomationConfig(),
+    getEnergyContracts().catch(() => []),
+  ]);
+  if (config.pushOpportunityAlerts === false) return { sent: false, message: null };
+
+  const live = ha?.goodweLive ?? sems?.data ?? null;
+  if (!live) return { sent: false, message: null };
+
+  const electricity = contracts.find((c) => c.service === "electricity" && c.active) ?? null;
+  const prices = extractTariffPrices(electricity);
+  const ev = ha?.devices.find((d) => d.id === "ev_charger");
+
+  const alert = evaluateOpportunityAlert({
+    pvPowerW: live.pvPowerW,
+    houseLoadW: live.houseLoadW,
+    batterySoc: live.batterySoc,
+    gridPowerW: live.gridPowerW,
+    evCharging: Boolean(ev?.isOn),
+    hour: hourNow(),
+    prices,
+  });
+  if (!alert) return { sent: false, message: null };
+  if (!(await claimAlertCooldown(alert.kind, alert.cooldownMs))) return { sent: false, message: null };
+
+  const res = await sendPushToAll({ title: alert.title, body: alert.body, tag: alert.tag, url: "/" });
+  return { sent: res.sent > 0, message: `${alert.title}\n${alert.body}` };
 }
 
 export async function runDaytimeSurplusCheck(): Promise<{

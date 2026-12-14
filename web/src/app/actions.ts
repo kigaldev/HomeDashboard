@@ -961,3 +961,19 @@ export async function getSolarPeriodDataAction(range: "yesterday" | "7d" | "15d"
 
 
 
+
+export async function sendTestPushAction(): Promise<{ ok: boolean; sent: number; error?: string }> {
+  const { sendPushToAll, isPushConfigured } = await import("@/lib/push");
+  if (!isPushConfigured()) {
+    return { ok: false, sent: 0, error: "Este servidor no tiene VAPID_PRIVATE_KEY configurada (los avisos reales salen del Mini PC)." };
+  }
+  const res = await sendPushToAll({
+    title: "🔔 Home Dashboard",
+    body: "Notificaciones push activas. Te avisaré cuando haya excedente solar o cambie el modo del inversor.",
+    tag: "push-test",
+  });
+  if (res.error) return { ok: false, sent: 0, error: res.error };
+  return res.sent > 0
+    ? { ok: true, sent: res.sent }
+    : { ok: false, sent: 0, error: "No hay dispositivos suscritos o el servicio push rechazó el envío." };
+}

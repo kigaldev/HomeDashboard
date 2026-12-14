@@ -329,19 +329,20 @@ export async function toggleDomoticDevice(
   return { success: true, message: `Dispositivo ${deviceId} ${turnOn ? "encendido" : "apagado"}.` };
 }
 
+export const GOODWE_MODE_LABELS: Record<GoodWeMode, string> = {
+  general: "General mode",
+  eco_charge: "Eco charge mode",
+  backup: "Backup mode",
+  off_grid: "Off grid mode",
+};
+
 export async function setGoodWeOperationMode(mode: GoodWeMode): Promise<{ success: boolean; message: string }> {
   const e = getDomoticEntityMap();
-  const modeLabelMap: Record<GoodWeMode, string> = {
-    general: "General mode",
-    eco_charge: "Eco charge mode",
-    backup: "Backup mode",
-    off_grid: "Off grid mode",
-  };
 
   await callHaService("select", "select_option", {
     entity_id: e.goodweMode,
-    option: modeLabelMap[mode],
+    option: GOODWE_MODE_LABELS[mode],
   });
 
-  return { success: true, message: `Modo inversor GoodWe cambiado a ${modeLabelMap[mode]}.` };
+  return { success: true, message: `Modo inversor GoodWe cambiado a ${GOODWE_MODE_LABELS[mode]}.` };
 }

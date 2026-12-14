@@ -28,6 +28,7 @@ import {
 } from "@/app/actions";
 import { SemsGenerationStorageChart, SolarMultiDayChart } from "./ChartsLazy";
 import { TipsModule } from "./TipsModule";
+import { PushNotificationsCard } from "./PushNotificationsCard";
 
 const FALLBACK_PLUGS: SmartPlugConfig[] = [
   {
@@ -649,6 +650,7 @@ export function SolarOptimizationModule({
       {/* ── SUB-TAB 2: ENCHUFES INTELIGENTES & CONTROL DOMÓTICO ── */}
       {subTab === "control" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+          <PushNotificationsCard />
           <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem", marginBottom: "1rem" }}>
               <div>
@@ -947,7 +949,8 @@ export function SolarOptimizationModule({
                 [
                   { key: "autoSurplusRadiators", label: `Encender radiadores Wi-Fi solo con excedente > ${cfg.surplusThresholdW} W` },
                   { key: "autoNightBatteryCharge", label: "Activar carga batería en Valle P3 si mañana < 10 kWh" },
-                  { key: "protectValleyPowerLimit", label: `Proteger potencia nocturna P2 (3,3 kW · EV máx. ${cfg.evMaxAmps} A)` },
+                  { key: "protectValleyPowerLimit", label: `Proteger potencia nocturna P2 (5,1 kW · EV máx. ${cfg.evMaxAmps} A)` },
+                  { key: "pushOpportunityAlerts", label: "Avisarme por push cuando sobre sol (lavadora, coche, etc.)" },
                 ] as const
               ).map((rule) => (
                 <label key={rule.key} style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" }}>

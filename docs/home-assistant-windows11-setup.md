@@ -4,7 +4,37 @@ Esta guía conecta tu instalación fotovoltaica (**GoodWe GW8K-EHA-G20 + Baterí
 
 ---
 
-## 1. Instalar Home Assistant OS en Windows 11 Pro (Hyper-V)
+## 0. Estado real del Mini PC (Diciembre 2026) — usar el Home Assistant de Docker
+
+En el Mini PC ya corre Home Assistant en Docker (`C:\docker-stack\docker-compose.yml`, contenedor `homeassistant`, `restart: unless-stopped`, volumen persistente `homeassistant_storage`). **No hace falta Hyper-V**; la sección 1 queda solo como alternativa.
+
+- Local: `http://127.0.0.1:8123` (solo accesible desde el propio Mini PC).
+- Remoto: `https://desktop-12bicv3.taild7aefb.ts.net:8443` (solo dispositivos de tu Tailscale).
+- Estado: **onboarding sin completar** (hay que crear el usuario).
+
+Pasos pendientes (5 min):
+
+1. Abre `http://127.0.0.1:8123`, crea tu usuario administrador y pon ubicación Salamanca / zona `Europe/Madrid`.
+2. Perfil (abajo izquierda) → **Seguridad** → **Tokens de acceso de larga duración** → crear `HomeDashboard`.
+3. En `web/.env.local` del Mini PC añade (el worker lo lee al arrancar):
+   ```env
+   HA_URL=http://127.0.0.1:8123
+   HA_TOKEN=<el token>
+   ```
+   Si el worker corre dentro de Docker usa `HA_URL=http://host.docker.internal:8123` y cambia en el compose `127.0.0.1:8123:8123` por `8123:8123` (o ejecuta el worker directamente con `npm run worker` en el host).
+4. Reinicia el worker. Desde ese momento el piloto automático puede cambiar el modo del inversor y encender los enchufes.
+
+> **Importante:** Vercel no puede alcanzar Home Assistant (está solo en tu tailnet). El piloto automático y los avisos push corren en el **worker del Mini PC**; Vercel solo muestra datos y permite ver/editar la configuración. El control manual de modos/enchufes desde la web de Vercel no funcionará; úsalo desde `http://localhost:3005` o por Tailscale.
+
+### Integración GoodWe en Home Assistant (Docker no autodetecta dispositivos)
+1. Averigua la IP del dongle **WiFiLAN Kit-20** en tu router (busca un host con MAC de GoodWe/Espressif) y reserva esa IP (DHCP estático).
+2. **Ajustes → Dispositivos y servicios → Añadir integración → GoodWe** → introduce la IP manualmente.
+3. Comprueba que existen `select.inverter_operation_mode`, `sensor.battery_state_of_charge`, `sensor.pv_power`, etc. y, si los nombres difieren, define `HA_ENTITY_GOODWE_*` en `.env.local`.
+4. Si la integración oficial no ofrece los modos de operación del `GW8K-EHA-G20`, usa HACS + `mletenay/home-assistant-goodwe-inverter`.
+
+---
+
+## 1. (Alternativa) Instalar Home Assistant OS en Windows 11 Pro (Hyper-V)
 
 1. Abre **Activar o desactivar las características de Windows** → marca **Hyper-V** completo y reinicia.
 2. Descarga la imagen oficial **Home Assistant OS para Hyper-V (`.vhdx.zip`)** desde `https://www.home-assistant.io/installation/windows` y descomprímela (ej. en `C:\VMs\haos\haos_ova.vhdx`).

@@ -33,7 +33,8 @@ import { generateBriefing } from "./lib/briefing";
 import { handleBotMessage, handleBotPhoto, handleBotDocument } from "./lib/bot";
 import { syncMontessoriMenu } from "./lib/schoolMenu";
 import { syncGoogleCalendars } from "./lib/gcal";
-import { runNightBatteryCheck, runDaytimeSurplusCheck } from "./lib/solarAutopilot";
+import { runNightBatteryCheck, runDaytimeSurplusCheck, runMorningModeRestore, runOpportunityPushCheck } from "./lib/solarAutopilot";
+import { isPushConfigured, sendPushToAll } from "./lib/push";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -55,6 +56,15 @@ async function tgSend(chatId: string | number, text: string) {
     });
   } catch (err) {
     console.error("[worker] Error sending telegram message:", err);
+  }
+}
+
+/** Avisa por Telegram y por Web Push nativo (si hay dispositivos suscritos). */
+async function notify(title: string, htmlText: string, tag?: string) {
+  if (CHAT_ID) await tgSend(CHAT_ID, htmlText);
+  if (isPushConfigured()) {
+    const plain = htmlText.replace(/<[^>]+>/g, "");
+    await sendPushToAll({ title, body: plain, tag, url: "/" }).catch((e) => console.error("[worker] Error enviando push:", e));
   }
 }
 
@@ -142,11 +152,39 @@ function setupCron() {
       console.log("[worker] Evaluando estrategia nocturna de batería GoodWe...");
       try {
         const res = await runNightBatteryCheck();
-        if (res.shouldNotify && CHAT_ID) {
-          await tgSend(CHAT_ID, res.message);
+        if (res.shouldNotify) {
+          await notify("🔋 Batería GoodWe", res.message, "solar-night");
         }
       } catch (err) {
         console.error("[worker] Error en evaluación nocturna de batería:", err);
+      }
+    },
+    { timezone: "Europe/Madrid" },
+  );
+
+  // Fin del Valle P3 (07:55): devolver el inversor a Autoconsumo si se quedó en Carga en Valle
+  cron.schedule(
+    "55 7 * * *",
+    async () => {
+      try {
+        const res = await runMorningModeRestore();
+        if (res.message) await notify("☀️ GoodWe vuelve a Autoconsumo", res.message, "solar-morning");
+      } catch (err) {
+        console.error("[worker] Error restaurando modo GoodWe:", err);
+      }
+    },
+    { timezone: "Europe/Madrid" },
+  );
+
+  // Avisos push de oportunidad (excedente → lavadora/coche) cada 10 min en horas de sol
+  cron.schedule(
+    "*/10 9-18 * * *",
+    async () => {
+      try {
+        const res = await runOpportunityPushCheck();
+        if (res.sent && res.message && CHAT_ID) await tgSend(CHAT_ID, res.message);
+      } catch (err) {
+        console.error("[worker] Error en avisos de oportunidad:", err);
       }
     },
     { timezone: "Europe/Madrid" },
@@ -158,8 +196,8 @@ function setupCron() {
     async () => {
       try {
         const res = await runDaytimeSurplusCheck();
-        if (res.executed && res.message && CHAT_ID) {
-          await tgSend(CHAT_ID, `🤖 <b>Piloto Solar:</b> ${res.message}`);
+        if (res.executed && res.message) {
+          await notify("🤖 Piloto Solar", `🤖 <b>Piloto Solar:</b> ${res.message}`, "solar-surplus");
         }
       } catch (err) {
         console.error("[worker] Error en cascada de excedentes:", err);
