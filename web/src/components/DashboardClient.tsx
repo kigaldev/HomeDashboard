@@ -26,7 +26,7 @@ import type { SolarForecast } from "@/lib/solarForecast";
 import type { SemsResult } from "@/lib/sems";
 import type { OctopusResult } from "@/lib/octopus";
 import type { HomeAssistantSnapshot } from "@/lib/homeAssistant";
-import type { SolarAutomationConfig } from "@/lib/repo";
+import type { SolarAutomationConfig, SavingsSnapshot } from "@/lib/repo";
 import {
   IconHome,
   IconCart,
@@ -130,6 +130,7 @@ export function DashboardClient({
   octopusSnapshot = null,
   haSnapshot = null,
   solarAutomationConfig = null,
+  savingsSnapshot = null,
   dbStatus,
 }: {
   members: Member[];
@@ -171,6 +172,7 @@ export function DashboardClient({
   octopusSnapshot?: OctopusResult | null;
   haSnapshot?: HomeAssistantSnapshot | null;
   solarAutomationConfig?: SolarAutomationConfig | null;
+  savingsSnapshot?: SavingsSnapshot | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
   const router = useRouter();
@@ -487,6 +489,7 @@ export function DashboardClient({
               octopusSnapshot={octopusSnapshot}
               haSnapshot={haSnapshot}
               solarAutomationConfig={solarAutomationConfig}
+              savingsSnapshot={savingsSnapshot}
               dbStatus={dbStatus}
             />
           </div>

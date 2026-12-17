@@ -558,8 +558,11 @@ export async function addMonthlyIncomeAction(data: {
   member_id?: number | null;
   is_recurring?: boolean;
   notes?: string;
+  savingsAmount?: number;
+  savingsCategory?: string;
+  updateJointBalance?: boolean;
 }) {
-  const { addMonthlyIncome } = await import("@/lib/repo");
+  const { addMonthlyIncome, adjustJointAccountBalance, recordSavingsMovement } = await import("@/lib/repo");
   const id = await addMonthlyIncome({
     month: data.month,
     source: data.source,
@@ -568,6 +571,20 @@ export async function addMonthlyIncomeAction(data: {
     is_recurring: data.is_recurring ?? true,
     notes: data.notes || null,
   });
+  if (data.updateJointBalance) {
+    await adjustJointAccountBalance(data.amount);
+  }
+  if (data.savingsAmount && data.savingsAmount > 0) {
+    await recordSavingsMovement({
+      kind: "transfer_to_savings",
+      amount: data.savingsAmount,
+      concept: `${data.source} → Ahorro`,
+      category: data.savingsCategory || "Ahorro General",
+      month: data.month,
+      member_id: data.member_id || null,
+      notes: data.notes || undefined,
+    });
+  }
   revalidatePath("/");
   return { success: true, id };
 }
@@ -607,6 +624,41 @@ export async function deleteMonthlyIncomeAction(id: number) {
   const { deleteMonthlyIncome } = await import("@/lib/repo");
   await deleteMonthlyIncome(id);
   revalidatePath("/");
+}
+
+// ── Cuentas & Ahorro Familiar ────────────────────────────────
+export async function recordSavingsMovementAction(data: {
+  kind: import("@/lib/repo").SavingsMovementKind;
+  amount: number;
+  concept: string;
+  category?: string;
+  date?: string;
+  month?: string;
+  member_id?: number | null;
+  notes?: string;
+}) {
+  const { recordSavingsMovement } = await import("@/lib/repo");
+  const id = await recordSavingsMovement(data);
+  revalidatePath("/");
+  return { success: true, id };
+}
+
+export async function updateSavingsAccountBalanceAction(
+  slug: import("@/lib/repo").SavingsAccountSlug,
+  newBalance: number,
+  options?: { goal_amount?: number | null; concept?: string },
+) {
+  const { updateSavingsAccountBalance } = await import("@/lib/repo");
+  await updateSavingsAccountBalance(slug, newBalance, options);
+  revalidatePath("/");
+  return { success: true };
+}
+
+export async function deleteSavingsMovementAction(id: number) {
+  const { deleteSavingsMovement } = await import("@/lib/repo");
+  await deleteSavingsMovement(id);
+  revalidatePath("/");
+  return { success: true };
 }
 
 // ── Diagnóstico y Control de Webhook de Telegram ─────────

@@ -27,6 +27,7 @@ import {
   getRecurringExpenses,
   getMonthlyIncomes,
   getFinancialEvolution,
+  getSavingsSnapshot,
   getSolarAutomationConfig,
   syncFrequentStaples,
 } from "@/lib/repo";
@@ -86,6 +87,7 @@ export default async function HomePage() {
     octopusSnapshot,
     haSnapshot,
     solarAutomationConfig,
+    savingsSnapshot,
   ] = await Promise.all([
     getMembers(),
     getWeather(),
@@ -118,6 +120,7 @@ export default async function HomePage() {
     getOctopusSnapshot().catch(() => null),
     getHomeAssistantSnapshot().catch(() => null),
     getSolarAutomationConfig().catch(() => null),
+    getSavingsSnapshot().catch(() => null),
   ]);
 
   const currentMonthStr = getCurrentMonthStr();
@@ -197,6 +200,7 @@ export default async function HomePage() {
       octopusSnapshot={octopusSnapshot}
       haSnapshot={haSnapshot}
       solarAutomationConfig={solarAutomationConfig}
+      savingsSnapshot={savingsSnapshot}
       dbStatus={getDbStatus()}
     />
   );

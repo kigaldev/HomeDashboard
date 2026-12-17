@@ -158,13 +158,15 @@ async function init(): Promise<Db> {
       const [check] = await db.query<{
         has_incomes: string | null;
         has_recurring: string | null;
+        has_savings: string | null;
         stores_count: number;
       }>(
         `select to_regclass('public.monthly_incomes')::text as has_incomes,
                 to_regclass('public.recurring_expenses')::text as has_recurring,
+                to_regclass('public.savings_accounts')::text as has_savings,
                 (select count(*)::int from stores) as stores_count`
       );
-      if (check?.has_incomes && check?.has_recurring && (check?.stores_count ?? 0) > 0) {
+      if (check?.has_incomes && check?.has_recurring && check?.has_savings && (check?.stores_count ?? 0) > 0) {
         needsSchema = false;
       }
     } catch {

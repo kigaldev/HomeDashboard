@@ -288,4 +288,34 @@ describe("repo + db (PGlite en memoria)", () => {
       expect(afterList.some((i) => i.id === id)).toBe(false);
     });
   });
+
+  describe("cuentas y ahorro familiar", () => {
+    it("inicializa Cuenta Conjunta (3000 €) y Cuenta de Ahorros (500 €), transfiere y revierte al borrar", async () => {
+      const initial = await repo.getSavingsSnapshot();
+      expect(initial.jointAccount.balance).toBe(3000);
+      expect(initial.savingsAccount.balance).toBe(500);
+
+      // Ejemplo del usuario: extra de 700 € en Conjunta -> 500 € destinados a Ahorros
+      await repo.adjustJointAccountBalance(700);
+      const mvId = await repo.recordSavingsMovement({
+        kind: "transfer_to_savings",
+        amount: 500,
+        concept: "Extra diciembre → Ahorro",
+        category: "Extra / Paga",
+        month: "2026-12",
+      });
+      expect(mvId).toBeGreaterThan(0);
+
+      const afterTransfer = await repo.getSavingsSnapshot();
+      expect(afterTransfer.jointAccount.balance).toBe(3200);
+      expect(afterTransfer.savingsAccount.balance).toBe(1000);
+      expect(afterTransfer.byCategory.find((c) => c.category === "Extra / Paga")?.total).toBe(500);
+
+      // Al borrar el movimiento se revierte el traspaso en ambas cuentas
+      await repo.deleteSavingsMovement(mvId);
+      const afterDelete = await repo.getSavingsSnapshot();
+      expect(afterDelete.jointAccount.balance).toBe(3700);
+      expect(afterDelete.savingsAccount.balance).toBe(500);
+    });
+  });
 });

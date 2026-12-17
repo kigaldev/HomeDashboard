@@ -2379,3 +2379,278 @@ export async function saveSolarAutomationConfig(
   );
   return next;
 }
+
+
+// ── Cuentas & Ahorro Familiar ────────────────────────────────
+export type SavingsAccountSlug = "joint" | "savings";
+
+export type SavingsMovementKind =
+  | "transfer_to_savings"
+  | "withdraw_to_joint"
+  | "direct_deposit"
+  | "adjustment";
+
+export const SAVINGS_CATEGORIES = [
+  "Ahorro General",
+  "Fondo de Emergencia",
+  "Extra / Paga",
+  "Vacaciones / Familia",
+  "Inversión / Amortización",
+] as const;
+
+export interface SavingsAccount {
+  id: number;
+  slug: SavingsAccountSlug;
+  name: string;
+  balance: number;
+  goal_amount: number | null;
+  updated_at: string;
+}
+
+export interface SavingsMovement {
+  id: number;
+  month: string; // 'YYYY-MM'
+  date: string; // 'YYYY-MM-DD'
+  kind: SavingsMovementKind;
+  amount: number;
+  concept: string;
+  category: string;
+  member_id: number | null;
+  member_name?: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface SavingsSnapshot {
+  jointAccount: SavingsAccount;
+  savingsAccount: SavingsAccount;
+  movements: SavingsMovement[];
+  byCategory: { category: string; total: number }[];
+}
+
+let savingsTablesReady: Promise<void> | null = null;
+
+async function ensureSavingsTables() {
+  if (!savingsTablesReady) {
+    savingsTablesReady = (async () => {
+      await q(`
+        create table if not exists savings_accounts (
+          id serial primary key,
+          slug text not null unique,
+          name text not null,
+          balance numeric(10,2) not null default 0,
+          goal_amount numeric(10,2),
+          updated_at timestamptz not null default now()
+        )
+      `);
+      await q(`
+        create table if not exists savings_movements (
+          id serial primary key,
+          month text not null,
+          date date not null default current_date,
+          kind text not null,
+          amount numeric(10,2) not null,
+          concept text not null,
+          category text not null default 'Ahorro General',
+          member_id int references members(id) on delete set null,
+          notes text,
+          created_at timestamptz not null default now()
+        )
+      `);
+      await q(`
+        insert into savings_accounts (slug, name, balance, goal_amount) values
+          ('joint', 'Cuenta Conjunta (Ingresos y Gastos)', 3000.00, null),
+          ('savings', 'Cuenta de Ahorros', 500.00, 10000.00)
+        on conflict (slug) do nothing
+      `);
+    })().catch((e) => {
+      savingsTablesReady = null;
+      throw e;
+    });
+  }
+  return savingsTablesReady;
+}
+
+function getSavingsMovementDeltas(kind: SavingsMovementKind, amount: number): { jointDelta: number; savingsDelta: number } {
+  switch (kind) {
+    case "transfer_to_savings":
+      return { jointDelta: -amount, savingsDelta: amount };
+    case "withdraw_to_joint":
+      return { jointDelta: amount, savingsDelta: -amount };
+    case "direct_deposit":
+      return { jointDelta: 0, savingsDelta: amount };
+    case "adjustment":
+      return { jointDelta: 0, savingsDelta: 0 };
+  }
+}
+
+export async function getSavingsSnapshot(): Promise<SavingsSnapshot> {
+  await ensureSavingsTables();
+
+  const accounts = await q<SavingsAccount>(
+    `select id, slug, name, balance::float as balance, goal_amount::float as goal_amount, updated_at::text
+     from savings_accounts
+     order by id asc`,
+  );
+
+  const jointAccount: SavingsAccount = accounts.find((a) => a.slug === "joint") ?? {
+    id: 1,
+    slug: "joint",
+    name: "Cuenta Conjunta (Ingresos y Gastos)",
+    balance: 3000,
+    goal_amount: null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const savingsAccount: SavingsAccount = accounts.find((a) => a.slug === "savings") ?? {
+    id: 2,
+    slug: "savings",
+    name: "Cuenta de Ahorros",
+    balance: 500,
+    goal_amount: 10000,
+    updated_at: new Date().toISOString(),
+  };
+
+  const movements = await q<SavingsMovement>(
+    `select sm.id, sm.month, to_char(sm.date, 'YYYY-MM-DD') as date,
+            sm.kind, sm.amount::float as amount, sm.concept, sm.category,
+            sm.member_id, m.name as member_name, sm.notes, sm.created_at::text
+     from savings_movements sm
+     left join members m on m.id = sm.member_id
+     order by sm.date desc, sm.id desc
+     limit 100`,
+  );
+
+  const catTotals = new Map<string, number>();
+  for (const mv of movements) {
+    if (mv.kind === "transfer_to_savings" || mv.kind === "direct_deposit") {
+      catTotals.set(mv.category, Number(((catTotals.get(mv.category) ?? 0) + mv.amount).toFixed(2)));
+    } else if (mv.kind === "withdraw_to_joint") {
+      catTotals.set(mv.category, Number(((catTotals.get(mv.category) ?? 0) - mv.amount).toFixed(2)));
+    }
+  }
+
+  const byCategory = Array.from(catTotals.entries())
+    .map(([category, total]) => ({ category, total }))
+    .filter((x) => x.total > 0)
+    .sort((a, b) => b.total - a.total);
+
+  return { jointAccount, savingsAccount, movements, byCategory };
+}
+
+export async function recordSavingsMovement(data: {
+  kind: SavingsMovementKind;
+  amount: number;
+  concept: string;
+  category?: string;
+  date?: string;
+  month?: string;
+  member_id?: number | null;
+  notes?: string;
+}): Promise<number> {
+  await ensureSavingsTables();
+  const cleanAmount = Math.round(Math.abs(data.amount) * 100) / 100;
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error("El importe del movimiento debe ser mayor que 0 €");
+  }
+
+  const dateStr = data.date || isoDate();
+  const monthStr = data.month || dateStr.slice(0, 7);
+  const category = (data.category || "Ahorro General").trim();
+
+  const [row] = await q<{ id: number }>(
+    `insert into savings_movements (month, date, kind, amount, concept, category, member_id, notes)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
+     returning id`,
+    [
+      monthStr,
+      dateStr,
+      data.kind,
+      cleanAmount,
+      data.concept.trim(),
+      category,
+      data.member_id ?? null,
+      data.notes?.trim() || null,
+    ],
+  );
+
+  const { jointDelta, savingsDelta } = getSavingsMovementDeltas(data.kind, cleanAmount);
+  if (jointDelta !== 0) {
+    await q("update savings_accounts set balance = balance + $1, updated_at = now() where slug = 'joint'", [jointDelta]);
+  }
+  if (savingsDelta !== 0) {
+    await q("update savings_accounts set balance = balance + $1, updated_at = now() where slug = 'savings'", [savingsDelta]);
+  }
+
+  return row?.id ?? 0;
+}
+
+export async function updateSavingsAccountBalance(
+  slug: SavingsAccountSlug,
+  newBalance: number,
+  options?: { goal_amount?: number | null; concept?: string },
+): Promise<void> {
+  await ensureSavingsTables();
+  const cleanBalance = Math.round(newBalance * 100) / 100;
+  if (!Number.isFinite(cleanBalance) || cleanBalance < 0) {
+    throw new Error("El saldo de la cuenta no puede ser negativo");
+  }
+
+  const [cur] = await q<{ balance: number }>(
+    "select balance::float as balance from savings_accounts where slug = $1 limit 1",
+    [slug],
+  );
+  const prevBalance = cur?.balance ?? 0;
+  const delta = Number((cleanBalance - prevBalance).toFixed(2));
+
+  await q(
+    `update savings_accounts
+     set balance = $2,
+         goal_amount = coalesce($3, goal_amount),
+         updated_at = now()
+     where slug = $1`,
+    [slug, cleanBalance, options?.goal_amount ?? null],
+  );
+
+  if (delta !== 0) {
+    const todayStr = isoDate();
+    await q(
+      `insert into savings_movements (month, date, kind, amount, concept, category, notes)
+       values ($1, $2, 'adjustment', $3, $4, 'Ahorro General', $5)`,
+      [
+        todayStr.slice(0, 7),
+        todayStr,
+        Math.abs(delta),
+        options?.concept?.trim() ||
+          `Ajuste manual saldo (${slug === "joint" ? "Cuenta Conjunta" : "Cuenta de Ahorros"})`,
+        `${prevBalance.toFixed(2)} € → ${cleanBalance.toFixed(2)} € (${delta >= 0 ? "+" : ""}${delta.toFixed(2)} €)`,
+      ],
+    );
+  }
+}
+
+export async function adjustJointAccountBalance(delta: number): Promise<void> {
+  await ensureSavingsTables();
+  const cleanDelta = Math.round(delta * 100) / 100;
+  if (!Number.isFinite(cleanDelta) || cleanDelta === 0) return;
+  await q("update savings_accounts set balance = balance + $1, updated_at = now() where slug = 'joint'", [cleanDelta]);
+}
+
+export async function deleteSavingsMovement(id: number): Promise<void> {
+  await ensureSavingsTables();
+  const [mv] = await q<{ kind: SavingsMovementKind; amount: number }>(
+    "select kind, amount::float as amount from savings_movements where id = $1 limit 1",
+    [id],
+  );
+  if (!mv) return;
+
+  await q("delete from savings_movements where id = $1", [id]);
+
+  const { jointDelta, savingsDelta } = getSavingsMovementDeltas(mv.kind, mv.amount);
+  if (jointDelta !== 0) {
+    await q("update savings_accounts set balance = balance - $1, updated_at = now() where slug = 'joint'", [jointDelta]);
+  }
+  if (savingsDelta !== 0) {
+    await q("update savings_accounts set balance = balance - $1, updated_at = now() where slug = 'savings'", [savingsDelta]);
+  }
+}

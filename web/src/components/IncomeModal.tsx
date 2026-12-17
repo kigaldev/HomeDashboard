@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useTransition } from "react";
 import { addMonthlyIncomeAction, updateMonthlyIncomeAction } from "@/app/actions";
 import { IconEconomy, IconPlus } from "./Icons";
-import type { Member, MonthlyIncome } from "@/lib/repo";
+import { SAVINGS_CATEGORIES, type Member, type MonthlyIncome } from "@/lib/repo";
 
 interface PresetIncome {
   label: string;
@@ -42,6 +42,10 @@ export function IncomeModal({
   const [amount, setAmount] = useState("");
   const [memberId, setMemberId] = useState<number | null>(null);
   const [isRecurring, setIsRecurring] = useState(true);
+  const [allocateSavings, setAllocateSavings] = useState(false);
+  const [savingsAmount, setSavingsAmount] = useState("");
+  const [savingsCategory, setSavingsCategory] = useState<string>(SAVINGS_CATEGORIES[0]);
+  const [updateJointBalance, setUpdateJointBalance] = useState(true);
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -65,6 +69,10 @@ export function IncomeModal({
         setAmount("");
         setNotes("");
         setIsRecurring(true);
+        setAllocateSavings(false);
+        setSavingsAmount("");
+        setSavingsCategory(SAVINGS_CATEGORIES[0]);
+        setUpdateJointBalance(true);
         if (members.length > 0) {
           const adult = members.find((m) => m.role === "adult") || members[0];
           setMemberId(adult.id);
@@ -135,6 +143,11 @@ export function IncomeModal({
             notes: notes.trim() || undefined,
           });
         } else {
+          const cleanSavings = allocateSavings ? parseFloat(savingsAmount.replace(",", ".")) : 0;
+          if (allocateSavings && (isNaN(cleanSavings) || cleanSavings <= 0 || cleanSavings > cleanAmt)) {
+            setError("El importe destinado a ahorros debe ser mayor que 0 € y no superar el ingreso");
+            return;
+          }
           await addMonthlyIncomeAction({
             month,
             source: source.trim(),
@@ -142,6 +155,9 @@ export function IncomeModal({
             member_id: memberId,
             is_recurring: isRecurring,
             notes: notes.trim() || undefined,
+            savingsAmount: allocateSavings ? cleanSavings : undefined,
+            savingsCategory: allocateSavings ? savingsCategory : undefined,
+            updateJointBalance: allocateSavings ? updateJointBalance : false,
           });
         }
 
@@ -373,6 +389,80 @@ export function IncomeModal({
               </span>
             </label>
           </div>
+
+          {/* Destinar parte a Cuenta de Ahorros (solo en nuevos ingresos) */}
+          {!editingIncome && (
+            <div
+              style={{
+                padding: "0.75rem",
+                borderRadius: "var(--radius-md)",
+                background: allocateSavings ? "rgba(100, 210, 255, 0.09)" : "var(--apple-surface-secondary)",
+                border: allocateSavings ? "1px solid rgba(100, 210, 255, 0.4)" : "1px solid var(--apple-border)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.55rem",
+              }}
+            >
+              <label style={{ display: "flex", alignItems: "center", gap: "0.55rem", fontSize: "0.8rem", cursor: "pointer", userSelect: "none" }}>
+                <input
+                  type="checkbox"
+                  checked={allocateSavings}
+                  onChange={(e) => setAllocateSavings(e.target.checked)}
+                  style={{ cursor: "pointer", accentColor: "#64d2ff" }}
+                />
+                <span style={{ fontWeight: 600, color: "var(--apple-text)" }}>
+                  🏦 Destinar una parte a la Cuenta de Ahorros
+                </span>
+              </label>
+
+              {allocateSavings && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", paddingLeft: "1.35rem" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.72rem", color: "var(--apple-text-secondary)", marginBottom: "0.2rem" }}>
+                        Importe a ahorrar (€)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={savingsAmount}
+                        onChange={(e) => setSavingsAmount(e.target.value)}
+                        placeholder="Ej. 500"
+                        className="input-base"
+                        style={{ width: "100%", padding: "0.45rem 0.6rem", fontSize: "0.85rem", fontWeight: 700, color: "#64d2ff" }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.72rem", color: "var(--apple-text-secondary)", marginBottom: "0.2rem" }}>
+                        Categoría de ahorro
+                      </label>
+                      <select
+                        value={savingsCategory}
+                        onChange={(e) => setSavingsCategory(e.target.value)}
+                        className="input-base"
+                        style={{ width: "100%", padding: "0.45rem 0.6rem", fontSize: "0.8rem" }}
+                      >
+                        {SAVINGS_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.72rem", color: "var(--apple-text-secondary)", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={updateJointBalance}
+                      onChange={(e) => setUpdateJointBalance(e.target.checked)}
+                      style={{ accentColor: "#64d2ff" }}
+                    />
+                    <span>Sumar ingreso a Cuenta Conjunta y descontar el traspaso a Ahorros automáticamente</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Notas */}
           <div>

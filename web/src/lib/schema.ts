@@ -237,6 +237,28 @@ create table if not exists monthly_incomes (
   created_at timestamptz not null default now()
 );
 
+create table if not exists savings_accounts (
+  id serial primary key,
+  slug text not null unique, -- 'joint' | 'savings'
+  name text not null,
+  balance numeric(10,2) not null default 0,
+  goal_amount numeric(10,2),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists savings_movements (
+  id serial primary key,
+  month text not null, -- 'YYYY-MM'
+  date date not null default current_date,
+  kind text not null, -- 'transfer_to_savings' | 'withdraw_to_joint' | 'direct_deposit' | 'adjustment'
+  amount numeric(10,2) not null,
+  concept text not null,
+  category text not null default 'Ahorro General',
+  member_id int references members(id) on delete set null,
+  notes text,
+  created_at timestamptz not null default now()
+);
+
 -- Migraciones seguras para columnas y tiendas actualizadas
 alter table school_menu add column if not exists dinner_recommendation text;
 alter table receipts add column if not exists company_name text;
@@ -262,6 +284,11 @@ select 'gas', 'Naturgy', 'Tarifa Por Uso Gas', 'RL.2', 0.0899, null, null, 9.55,
    'Tarifa fija 24h para calefacción de gas y ACS (peaje RL.2). Optimización térmica adaptada a Salamanca: 20°C día y 17.5°C noche. Ventilación óptima de 13:00 a 15:00.',
    '{"comfort_temp": 20.0, "eco_temp": 17.5, "ventilation_hours": "13:00 - 15:00", "boiler_kw_avg": 9.0}'::jsonb
 where not exists (select 1 from energy_contracts where service = 'gas');
+
+insert into savings_accounts (slug, name, balance, goal_amount) values
+  ('joint', 'Cuenta Conjunta (Ingresos y Gastos)', 3000.00, null),
+  ('savings', 'Cuenta de Ahorros', 500.00, 10000.00)
+on conflict (slug) do nothing;
 
 -- Menú escolar Montessori Noviembre 2026 garantizado
 insert into school_menu (date, lunch, dinner_recommendation) values

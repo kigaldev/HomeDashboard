@@ -16,6 +16,7 @@ import type {
   MonthlyEvolutionItem,
   Member,
   SolarAutomationConfig,
+  SavingsSnapshot,
 } from "@/lib/repo";
 import type { DayWeather } from "@/lib/weather";
 import type { SolarForecast } from "@/lib/solarForecast";
@@ -43,6 +44,7 @@ import {
   updateReceiptItemCategoryAction,
   deleteMonthlyIncomeAction,
   copyIncomesToMonthAction,
+  deleteSavingsMovementAction,
   toggleDomoticDeviceAction,
   setGoodWeModeAction,
   updateSolarAutomationConfigAction,
@@ -62,6 +64,7 @@ import { TicketManagerModal } from "./TicketManagerModal";
 import { ManualExpenseModal } from "./ManualExpenseModal";
 import { ManualUtilityBillModal } from "./ManualUtilityBillModal";
 import { IncomeModal } from "./IncomeModal";
+import { SavingsModal, type SavingsModalMode } from "./SavingsModal";
 import { DocumentViewerModal } from "./DocumentViewerModal";
 import {
   CategoryDonutChart,
@@ -147,6 +150,7 @@ export function EconomyModule({
   octopusSnapshot = null,
   haSnapshot = null,
   solarAutomationConfig = null,
+  savingsSnapshot = null,
   dbStatus,
 }: {
   receipts: Receipt[];
@@ -170,9 +174,10 @@ export function EconomyModule({
   octopusSnapshot?: OctopusResult | null;
   haSnapshot?: HomeAssistantSnapshot | null;
   solarAutomationConfig?: SolarAutomationConfig | null;
+  savingsSnapshot?: SavingsSnapshot | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
-  const [activeTab, setActiveTab] = useState<"balance" | "incomes" | "energy" | "recurring" | "insurances" | "warranties" | "scan" | "perishables">("balance");
+  const [activeTab, setActiveTab] = useState<"balance" | "savings" | "incomes" | "energy" | "recurring" | "insurances" | "warranties" | "scan" | "perishables">("balance");
   const [manualExpenseType, setManualExpenseType] = useState<"supermarket" | "general" | "recurring">("supermarket");
   const [isPending, startTransition] = useTransition();
 
@@ -293,6 +298,11 @@ export function EconomyModule({
   const [isManualExpenseOpen, setIsManualExpenseOpen] = useState(false);
   const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
   const [editingIncome, setEditingIncome] = useState<MonthlyIncome | null>(null);
+  const [savingsModal, setSavingsModal] = useState<{ open: boolean; mode: SavingsModalMode }>({
+    open: false,
+    mode: "transfer_to_savings",
+  });
+  const [showAllSavingsMovements, setShowAllSavingsMovements] = useState(false);
   const [showAllMonthsIncomes, setShowAllMonthsIncomes] = useState(false);
   const [showAllMonthsBills, setShowAllMonthsBills] = useState(false);
   const [showAllRecurring, setShowAllRecurring] = useState(false);
@@ -483,6 +493,23 @@ export function EconomyModule({
     reader.readAsDataURL(file);
   };
 
+  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "1.35rem", width: "100%", minWidth: 0 }}>
       {/* ── Cabecera Ejecutiva de Economía ── */}
@@ -526,6 +553,20 @@ export function EconomyModule({
           </div>
 
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button
+              onClick={() => openSavingsModal("transfer_to_savings")}
+              className="btn-secondary"
+              style={{
+                fontSize: "0.82rem",
+                padding: "0.45rem 0.95rem",
+                gap: "0.4rem",
+                border: "1px solid rgba(100, 210, 255, 0.45)",
+                color: "#64d2ff",
+                background: "rgba(100, 210, 255, 0.08)",
+              }}
+            >
+              <span>🏦 Mover a Ahorro</span>
+            </button>
             <button
               onClick={() => setIsIncomeModalOpen(true)}
               className="btn-secondary"
@@ -625,7 +666,24 @@ export function EconomyModule({
             <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
               {availableMonths.map((m) => {
                 const isSelected = m === selectedMonthFilter;
-                return (
+                const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                   <button
                     key={m}
                     type="button"
@@ -780,6 +838,52 @@ export function EconomyModule({
             </div>
           </div>
 
+          {/* Cuentas: Conjunta y Ahorros */}
+          <div
+            onClick={() => setActiveTab("savings")}
+            style={{
+              padding: "1rem",
+              borderRadius: "var(--radius-lg)",
+              background: "var(--apple-surface-secondary)",
+              border: "1px solid rgba(100, 210, 255, 0.28)",
+              cursor: "pointer",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
+                Cuenta de Ahorros
+              </span>
+              <span
+                style={{
+                  fontSize: "0.7rem",
+                  padding: "0.1rem 0.45rem",
+                  borderRadius: "var(--radius-full)",
+                  background: "rgba(100, 210, 255, 0.14)",
+                  color: "#64d2ff",
+                  fontWeight: 700,
+                }}
+              >
+                Conjunta: {jointBalance.toFixed(0)} €
+              </span>
+            </div>
+            <div
+              style={{
+                fontSize: "1.6rem",
+                fontWeight: 800,
+                letterSpacing: "-0.03em",
+                marginTop: "0.3rem",
+                color: "#64d2ff",
+              }}
+            >
+              {savingsBalance.toFixed(2)} €
+            </div>
+            <div style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", marginTop: "0.2rem", fontWeight: 600 }}>
+              {monthSavedAmount !== 0
+                ? `${monthSavedAmount > 0 ? "+" : ""}${monthSavedAmount.toFixed(2)} € apartado este mes`
+                : `Fondo total: ${(jointBalance + savingsBalance).toFixed(0)} €`}
+            </div>
+          </div>
+
           {/* Suministros & Energía (Octopus Solar + GoodWe) */}
           <div
             onClick={() => setActiveTab("energy")}
@@ -894,6 +998,14 @@ export function EconomyModule({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("savings")}
+            className={`tab-btn ${activeTab === "savings" ? "active" : ""}`}
+            style={{ fontSize: "0.82rem", padding: "0.4rem 0.95rem" }}
+          >
+            🏦 Ahorro & Cuentas
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("incomes")}
             className={`tab-btn ${activeTab === "incomes" ? "active" : ""}`}
             style={{ fontSize: "0.82rem", padding: "0.4rem 0.95rem" }}
@@ -951,6 +1063,248 @@ export function EconomyModule({
           </button> */}
         </div>
       </div>
+
+      {/* ── VISTA 1B: AHORRO & CUENTAS FAMILIARES ── */}
+      {activeTab === "savings" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
+            {/* Cuenta Conjunta */}
+            <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                <div>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--apple-text-secondary)" }}>
+                    🏦 Cuenta Conjunta (Ingresos y Gastos)
+                  </span>
+                  <div style={{ fontSize: "2rem", fontWeight: 800, letterSpacing: "-0.03em", marginTop: "0.3rem", color: "var(--apple-text)" }}>
+                    {jointBalance.toFixed(2)} €
+                  </div>
+                  <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: "0.25rem 0 0" }}>
+                    Fondo operativo disponible para ingresos, nóminas y gastos del mes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSavingsModal("adjust_joint")}
+                  className="btn-secondary"
+                  style={{ fontSize: "0.74rem", padding: "0.3rem 0.7rem" }}
+                >
+                  ✏️ Editar saldo
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "1rem" }}>
+                <button
+                  type="button"
+                  onClick={() => openSavingsModal("transfer_to_savings")}
+                  className="btn-primary"
+                  style={{ fontSize: "0.78rem", padding: "0.4rem 0.85rem" }}
+                >
+                  ➡️ Aportar a Ahorro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsIncomeModalOpen(true)}
+                  className="btn-secondary"
+                  style={{ fontSize: "0.78rem", padding: "0.4rem 0.85rem", color: "#30d158", borderColor: "rgba(48,209,88,0.4)" }}
+                >
+                  + Registrar Ingreso
+                </button>
+              </div>
+            </div>
+
+            {/* Cuenta de Ahorros */}
+            <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem", border: "1px solid rgba(100, 210, 255, 0.35)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                <div>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "#64d2ff" }}>
+                    💎 Cuenta de Ahorros
+                  </span>
+                  <div style={{ fontSize: "2rem", fontWeight: 800, letterSpacing: "-0.03em", marginTop: "0.3rem", color: "#64d2ff" }}>
+                    {savingsBalance.toFixed(2)} €
+                  </div>
+                  <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: "0.25rem 0 0" }}>
+                    {savingsGoal
+                      ? `Objetivo: ${savingsGoal.toFixed(0)} € (${Math.min(100, Math.round((savingsBalance / savingsGoal) * 100))}%)`
+                      : "Reserva separada de la operativa diaria."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSavingsModal("adjust_savings")}
+                  className="btn-secondary"
+                  style={{ fontSize: "0.74rem", padding: "0.3rem 0.7rem" }}
+                >
+                  ✏️ Editar saldo
+                </button>
+              </div>
+
+              {savingsGoal && savingsGoal > 0 && (
+                <div style={{ marginTop: "0.65rem", height: "7px", borderRadius: "999px", background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                  <div
+                    style={{
+                      width: `${Math.min(100, (savingsBalance / savingsGoal) * 100)}%`,
+                      height: "100%",
+                      background: "linear-gradient(90deg, #64d2ff, #30d158)",
+                    }}
+                  />
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "1rem" }}>
+                <button
+                  type="button"
+                  onClick={() => openSavingsModal("direct_deposit")}
+                  className="btn-secondary"
+                  style={{ fontSize: "0.78rem", padding: "0.4rem 0.85rem", color: "#64d2ff", borderColor: "rgba(100,210,255,0.4)" }}
+                >
+                  + Ingreso directo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSavingsModal("withdraw_to_joint")}
+                  className="btn-secondary"
+                  style={{ fontSize: "0.78rem", padding: "0.4rem 0.85rem" }}
+                >
+                  ↩️ Retirar a Conjunta
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Desglose por Categoría de Ahorro */}
+          {(savingsSnapshot?.byCategory?.length ?? 0) > 0 && (
+            <div className="liquid-glass liquid-specular" style={{ padding: "1.25rem" }}>
+              <h3 style={{ fontSize: "0.95rem", fontWeight: 700, margin: "0 0 0.75rem" }}>
+                🏷️ Ahorro acumulado por categoría
+              </h3>
+              <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+                {savingsSnapshot!.byCategory.map((c) => (
+                  <div
+                    key={c.category}
+                    style={{
+                      padding: "0.55rem 0.9rem",
+                      borderRadius: "var(--radius-md)",
+                      background: "var(--apple-surface-secondary)",
+                      border: "1px solid var(--apple-border)",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    <span style={{ color: "var(--apple-text-secondary)" }}>{c.category}: </span>
+                    <strong style={{ color: "#64d2ff" }}>{c.total.toFixed(2)} €</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Historial de Movimientos de Ahorro */}
+          <div className="liquid-glass liquid-specular" style={{ padding: "1.35rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.85rem" }}>
+              <div>
+                <h3 style={{ fontSize: "0.98rem", fontWeight: 700, margin: 0 }}>
+                  📋 Movimientos de Ahorro ({showAllSavingsMovements ? "Todos" : formatMonthLabelEs(selectedMonthFilter)})
+                </h3>
+                <p style={{ fontSize: "0.75rem", color: "var(--apple-text-secondary)", margin: "0.15rem 0 0" }}>
+                  Cada traspaso actualiza automáticamente la Cuenta Conjunta y la Cuenta de Ahorros.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllSavingsMovements((v) => !v)}
+                className="btn-secondary"
+                style={{ fontSize: "0.76rem", padding: "0.3rem 0.7rem" }}
+              >
+                {showAllSavingsMovements ? `Ver solo ${formatMonthShortEs(selectedMonthFilter)}` : `Ver todos (${savingsMovements.length})`}
+              </button>
+            </div>
+
+            {(() => {
+              const filtered = showAllSavingsMovements
+                ? savingsMovements
+                : savingsMovements.filter((m) => m.month === selectedMonthFilter);
+              if (filtered.length === 0) {
+                return (
+                  <p style={{ fontSize: "0.82rem", color: "var(--apple-text-secondary)", margin: "0.5rem 0 0" }}>
+                    No hay movimientos registrados en este periodo. Usa <strong>“Mover a Ahorro”</strong> o marca <em>“Destinar parte a Ahorro”</em> al registrar un ingreso extra.
+                  </p>
+                );
+              }
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                  {filtered.map((mv) => {
+                    const isPositive = mv.kind === "transfer_to_savings" || mv.kind === "direct_deposit";
+                    const isWithdraw = mv.kind === "withdraw_to_joint";
+                    const badge =
+                      mv.kind === "transfer_to_savings"
+                        ? "Conjunta → Ahorros"
+                        : mv.kind === "withdraw_to_joint"
+                        ? "Ahorros → Conjunta"
+                        : mv.kind === "direct_deposit"
+                        ? "Ingreso directo"
+                        : "Ajuste saldo";
+                    return (
+                      <div
+                        key={mv.id}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "0.75rem",
+                          padding: "0.65rem 0.85rem",
+                          borderRadius: "var(--radius-md)",
+                          background: "var(--apple-surface-secondary)",
+                          border: "1px solid var(--apple-border)",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: "0.85rem", fontWeight: 700 }}>{mv.concept}</div>
+                          <div style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)", marginTop: "0.15rem" }}>
+                            {mv.date} · {badge} · <strong>{mv.category}</strong>
+                            {mv.member_name ? ` · ${mv.member_name}` : ""}
+                            {mv.notes ? ` · ${mv.notes}` : ""}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                          <span
+                            style={{
+                              fontSize: "0.95rem",
+                              fontWeight: 800,
+                              color: isPositive ? "#30d158" : isWithdraw ? "var(--apple-red)" : "#64d2ff",
+                            }}
+                          >
+                            {isPositive ? "+" : isWithdraw ? "-" : "±"}{mv.amount.toFixed(2)} €
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => {
+                              startTransition(async () => {
+                                await deleteSavingsMovementAction(mv.id);
+                              });
+                            }}
+                            title="Eliminar movimiento y revertir saldo"
+                            style={{
+                              background: "transparent",
+                              border: "1px solid var(--apple-border)",
+                              borderRadius: "8px",
+                              padding: "0.2rem 0.45rem",
+                              fontSize: "0.72rem",
+                              color: "var(--apple-text-secondary)",
+                              cursor: "pointer",
+                            }}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       {/* ── VISTA 1: BALANCE & GASTOS ── */}
       {activeTab === "balance" && (
@@ -1144,7 +1498,24 @@ export function EconomyModule({
                       {[...incomeEvolution].reverse().map((item) => {
                         const isSel = item.month === selectedMonthFilter;
                         const fixedAndIns = (item.recurring_total ?? 0) + (item.insurances_total ?? 0);
-                        return (
+                        const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                           <tr
                             key={item.month}
                             onClick={() => setSelectedMonthFilter(item.month)}
@@ -1245,7 +1616,24 @@ export function EconomyModule({
                         ? Math.round((st.total / activeExpenses.current_month_total) * 100)
                         : 0;
 
-                      return (
+                      const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                         <div key={st.store_name}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.3rem", fontSize: "0.82rem" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontWeight: 600 }}>
@@ -1346,7 +1734,24 @@ export function EconomyModule({
                     const isSelected = selectedCategory === cat.category;
                     const isDragOver = dragOverCategory === cat.category;
 
-                    return (
+                    const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                       <div
                         key={cat.category}
                         onClick={() => setSelectedCategory(isSelected ? null : cat.category)}
@@ -1716,7 +2121,24 @@ export function EconomyModule({
               const displayedIncomes = showAllMonthsIncomes ? monthlyIncomes : activeMonthIncomes;
               const isShowingInherited = !showAllMonthsIncomes && directMonthIncomes.length === 0 && activeMonthIncomes.length > 0;
 
-              return (
+              const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.65rem", marginBottom: "0.85rem" }}>
                     <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "var(--apple-text)" }}>
@@ -2169,7 +2591,24 @@ export function EconomyModule({
                   ] as { id: GoodWeMode; label: string }[]
                 ).map((m) => {
                   const isActiveMode = (haSnapshot?.goodweMode || "").toLowerCase().includes(m.id.replace("_", " "));
-                  return (
+                  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                     <button
                       key={m.id}
                       type="button"
@@ -2321,7 +2760,24 @@ export function EconomyModule({
                   ] as const
                 ).map((rule) => {
                   const checked = Boolean(autoCfg[rule.key]);
-                  return (
+                  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                     <label
                       key={rule.key}
                       style={{
@@ -2634,7 +3090,24 @@ export function EconomyModule({
                 otro: { icon: "📦", name: "Otros", color: "#64748b" },
               };
 
-              return (
+              const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                 <div>
                   <div
                     style={{
@@ -2664,7 +3137,24 @@ export function EconomyModule({
                         const billsForSvc = thisMonthBills.filter((b) => b.service === svcKey);
                         const sumForSvc = billsForSvc.reduce((acc, b) => acc + b.amount, 0);
                         if (sumForSvc <= 0) return null;
-                        return (
+                        const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                           <div
                             key={svcKey}
                             style={{
@@ -2732,7 +3222,24 @@ export function EconomyModule({
                           formattedMonth = d.toLocaleDateString("es-ES", { month: "long", year: "numeric" });
                         } catch {}
 
-                        return (
+                        const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                           <div
                             key={ub.id}
                             style={{
@@ -2980,7 +3487,24 @@ export function EconomyModule({
                       ? "💳"
                       : "🔄";
 
-                  return (
+                  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                     <div
                       key={rec.id}
                       style={{
@@ -3223,7 +3747,24 @@ export function EconomyModule({
                   const daysUntilRenewal = Math.round((renewal.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
                   const isRenewingSoon = daysUntilRenewal <= 45 && daysUntilRenewal >= 0;
 
-                  return (
+                  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                     <div
                       key={pol.id}
                       style={{
@@ -3425,7 +3966,24 @@ export function EconomyModule({
                   const daysRemaining = Math.round((expiry.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
                   const isValid = daysRemaining > 0;
 
-                  return (
+                  const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                     <div
                       key={w.id}
                       style={{
@@ -3562,7 +4120,24 @@ export function EconomyModule({
                 return true;
               });
 
-              return (
+              const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                 <div>
                   <div
                     style={{
@@ -3697,7 +4272,24 @@ export function EconomyModule({
                         const isManual = isManualReceipt(r);
                         const displayName = r.store_name || r.company_name || "Comercio";
 
-                        return (
+                        const jointBalance = savingsSnapshot?.jointAccount.balance ?? 3000;
+  const savingsBalance = savingsSnapshot?.savingsAccount.balance ?? 500;
+  const savingsGoal = savingsSnapshot?.savingsAccount.goal_amount ?? 10000;
+  const savingsMovements = savingsSnapshot?.movements ?? [];
+  const monthSavedAmount = Number(
+    savingsMovements
+      .filter((m) => m.month === selectedMonthFilter)
+      .reduce((acc, m) => {
+        if (m.kind === "transfer_to_savings" || m.kind === "direct_deposit") return acc + m.amount;
+        if (m.kind === "withdraw_to_joint") return acc - m.amount;
+        return acc;
+      }, 0)
+      .toFixed(2),
+  );
+
+  const openSavingsModal = (mode: SavingsModalMode) => setSavingsModal({ open: true, mode });
+
+  return (
                           <div
                             key={r.id}
                             style={{
@@ -3818,6 +4410,18 @@ export function EconomyModule({
         members={members}
         defaultMonth={selectedMonthFilter}
         editingIncome={editingIncome}
+      />
+
+      {/* ── Modal de Ahorro y Cuentas ── */}
+      <SavingsModal
+        isOpen={savingsModal.open}
+        mode={savingsModal.mode}
+        onClose={() => setSavingsModal((s) => ({ ...s, open: false }))}
+        members={members}
+        defaultMonth={selectedMonthFilter}
+        jointBalance={jointBalance}
+        savingsBalance={savingsBalance}
+        savingsGoal={savingsGoal}
       />
 
       {/* ── Visor de Documentos (Pólizas, Tickets y Garantías) ── */}
