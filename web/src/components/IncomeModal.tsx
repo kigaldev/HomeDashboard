@@ -3,7 +3,8 @@
 import { useState, useRef, useEffect, useTransition } from "react";
 import { addMonthlyIncomeAction, updateMonthlyIncomeAction } from "@/app/actions";
 import { IconEconomy, IconPlus } from "./Icons";
-import { SAVINGS_CATEGORIES, type Member, type MonthlyIncome } from "@/lib/repo";
+import { SAVINGS_CATEGORIES } from "@/lib/savingsShared";
+import type { Member, MonthlyIncome } from "@/lib/repo";
 
 interface PresetIncome {
   label: string;

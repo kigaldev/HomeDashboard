@@ -7,9 +7,9 @@ import {
 } from "@/app/actions";
 import {
   SAVINGS_CATEGORIES,
-  type Member,
   type SavingsMovementKind,
-} from "@/lib/repo";
+} from "@/lib/savingsShared";
+import type { Member } from "@/lib/repo";
 
 export type SavingsModalMode =
   | "transfer_to_savings"
