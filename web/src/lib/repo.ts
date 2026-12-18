@@ -836,6 +836,58 @@ function isRecurringActiveInMonth(rec: { start_month: string; end_month?: string
   return true;
 }
 
+/**
+ * Calcula el importe real cobrado de una póliza en un mes concreto ('YYYY-MM')
+ * según su frecuencia de pago y mes de renovación/inicio (sin prorratear en 12 meses).
+ */
+export function computeInsuranceCostInMonth(
+  ins: { annual_cost: number; payment_frequency: string | null; renewal_date: string },
+  targetMonth: string,
+): { cost: number; installmentIndex?: number; installmentsCount?: number } {
+  const annual = Number(ins.annual_cost || 0);
+  if (annual <= 0) return { cost: 0 };
+
+  const freq = (ins.payment_frequency || "anual").toLowerCase();
+  if (freq === "mensual") {
+    return { cost: Number((annual / 12).toFixed(2)), installmentsCount: 12 };
+  }
+
+  const renewalMonth = Number((ins.renewal_date || "").slice(5, 7));
+  const targetM = Number((targetMonth || "").slice(5, 7));
+  if (!renewalMonth || !targetM || renewalMonth < 1 || renewalMonth > 12 || targetM < 1 || targetM > 12) {
+    return { cost: 0 };
+  }
+
+  const diff = (targetM - renewalMonth + 12) % 12;
+
+  if (freq === "3_plazos") {
+    if (diff < 3) {
+      return { cost: Number((annual / 3).toFixed(2)), installmentIndex: diff + 1, installmentsCount: 3 };
+    }
+    return { cost: 0, installmentsCount: 3 };
+  }
+
+  if (freq === "2_plazos" || freq === "semestral") {
+    if (diff === 0 || diff === 6) {
+      return { cost: Number((annual / 2).toFixed(2)), installmentIndex: diff === 0 ? 1 : 2, installmentsCount: 2 };
+    }
+    return { cost: 0, installmentsCount: 2 };
+  }
+
+  if (freq === "trimestral") {
+    if (diff % 3 === 0) {
+      return { cost: Number((annual / 4).toFixed(2)), installmentIndex: diff / 3 + 1, installmentsCount: 4 };
+    }
+    return { cost: 0, installmentsCount: 4 };
+  }
+
+  // "anual" (pago único en el mes de renovación)
+  if (diff === 0) {
+    return { cost: Number(annual.toFixed(2)), installmentIndex: 1, installmentsCount: 1 };
+  }
+  return { cost: 0, installmentsCount: 1 };
+}
+
 export async function getMonthlyExpenses(targetMonth?: string): Promise<MonthlyExpenses> {
   const currentMonthStr = targetMonth && /^\d{4}-\d{2}$/.test(targetMonth) ? targetMonth : getCurrentMonthStr();
   const lastMonthStr = shiftMonthStr(currentMonthStr, -1);
@@ -944,14 +996,22 @@ export async function getMonthlyExpenses(targetMonth?: string): Promise<MonthlyE
 
   const receiptsTotal = Number((currentReceiptsRow?.total ?? 0).toFixed(2));
   const utilitiesTotal = Number(currentBills.reduce((acc, b) => acc + (b.amount || 0), 0).toFixed(2));
-  const insurancesTotal = Number(activeInsurances.reduce((acc, ins) => acc + ((ins.annual_cost || 0) / 12), 0).toFixed(2));
+  const insurancesTotal = Number(
+    activeInsurances
+      .reduce((acc, ins) => acc + computeInsuranceCostInMonth(ins, currentMonthStr).cost, 0)
+      .toFixed(2),
+  );
   const recurringTotal = Number(activeCurrentRecurring.reduce((acc, r) => acc + computeRecurringMonthlyCost(r), 0).toFixed(2));
 
   const currentTotal = Number((receiptsTotal + utilitiesTotal + insurancesTotal + recurringTotal).toFixed(2));
 
   const lastReceiptsTotal = Number((lastReceiptsRow?.total ?? 0).toFixed(2));
   const lastUtilitiesTotal = Number((lastBillsRow?.total ?? 0).toFixed(2));
-  const lastInsurancesTotal = Number(lastInsurances.reduce((acc, ins) => acc + ((ins.annual_cost || 0) / 12), 0).toFixed(2));
+  const lastInsurancesTotal = Number(
+    lastInsurances
+      .reduce((acc, ins) => acc + computeInsuranceCostInMonth(ins, lastMonthStr).cost, 0)
+      .toFixed(2),
+  );
   const lastRecurringTotal = Number(activeLastRecurring.reduce((acc, r) => acc + computeRecurringMonthlyCost(r), 0).toFixed(2));
   const lastTotal = Number((lastReceiptsTotal + lastUtilitiesTotal + lastInsurancesTotal + lastRecurringTotal).toFixed(2));
 
@@ -998,20 +1058,22 @@ export async function getMonthlyExpenses(targetMonth?: string): Promise<MonthlyE
   };
 
   for (const ins of activeInsurances) {
+    const { cost: monthlyCost, installmentIndex, installmentsCount } = computeInsuranceCostInMonth(ins, currentMonthStr);
+    if (monthlyCost <= 0) continue;
+
     const rawCat = (ins.category || "general").toLowerCase();
     const catName = insLabels[rawCat] || `Seguros: ${ins.category}`;
-    const monthlyCost = Number(((ins.annual_cost || 0) / 12).toFixed(2));
     categoryMap.set(catName, (categoryMap.get(catName) ?? 0) + monthlyCost);
 
     let freqLabel = "Cuota mensual";
     if (ins.payment_frequency === "2_plazos" || ins.payment_frequency === "semestral") {
-      freqLabel = `2 mensualidades (${(ins.annual_cost / 2).toFixed(2)} €/cuota)`;
+      freqLabel = `Plazo ${installmentIndex ?? 1}/${installmentsCount ?? 2} (${monthlyCost.toFixed(2)} €)`;
     } else if (ins.payment_frequency === "3_plazos") {
-      freqLabel = `3 mensualidades (${(ins.annual_cost / 3).toFixed(2)} €/cuota)`;
+      freqLabel = `Plazo ${installmentIndex ?? 1}/3 (${monthlyCost.toFixed(2)} €)`;
     } else if (ins.payment_frequency === "trimestral") {
-      freqLabel = `4 cuotas (${(ins.annual_cost / 4).toFixed(2)} €/cuota)`;
+      freqLabel = `Trimestre ${installmentIndex ?? 1}/4 (${monthlyCost.toFixed(2)} €)`;
     } else if (ins.payment_frequency === "anual") {
-      freqLabel = `1 pago anual (${ins.annual_cost.toFixed(2)} €/año)`;
+      freqLabel = `Pago anual (${monthlyCost.toFixed(2)} €)`;
     }
 
     items.push({
@@ -1088,8 +1150,9 @@ export async function getMonthlyExpenses(targetMonth?: string): Promise<MonthlyE
   }
 
   for (const ins of activeInsurances) {
+    const monthlyCost = computeInsuranceCostInMonth(ins, currentMonthStr).cost;
+    if (monthlyCost <= 0) continue;
     const provName = ins.provider || "Aseguradora";
-    const monthlyCost = Number(((ins.annual_cost || 0) / 12).toFixed(2));
     const existing = storeMap.get(provName);
     if (existing) {
       existing.total = Number((existing.total + monthlyCost).toFixed(2));
@@ -2202,11 +2265,10 @@ export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvo
   );
   const billsByMonth = new Map<string, number>(billRows.map((b) => [b.month, b.total]));
 
-  // 3. Pólizas activas (cuota mensual ponderada)
-  const [insRow] = await q<{ total: number }>(
-    "select coalesce(sum(annual_cost), 0)::float as total from family_insurances where active = true"
+  // 3. Pólizas activas (en los meses reales de cobro según su frecuencia)
+  const insuranceRows = await q<{ annual_cost: number; payment_frequency: string | null; renewal_date: string }>(
+    "select annual_cost::float as annual_cost, payment_frequency, renewal_date::text from family_insurances where active = true"
   );
-  const insurancesMonthly = Number(((insRow?.total ?? 0) / 12).toFixed(2));
 
   // 4. Gastos recurrentes
   const recurringRows = await q<{
@@ -2233,7 +2295,10 @@ export async function getFinancialEvolution(monthsCount = 6): Promise<MonthlyEvo
       const recurringTotal = recurringRows
         .filter((r) => isRecurringActiveInMonth(r, str))
         .reduce((acc, r) => acc + computeRecurringMonthlyCost(r), 0);
-      const insForMonth = str >= "2026-11" ? insurancesMonthly : 0;
+      const insForMonth =
+        str >= "2026-11"
+          ? insuranceRows.reduce((acc, ins) => acc + computeInsuranceCostInMonth(ins, str).cost, 0)
+          : 0;
 
       const totalExpenses = Number((recTotal + utilTotal + insForMonth + recurringTotal).toFixed(2));
       const income = computeMonthIncomeFromList(str, allIncomes);

@@ -3831,7 +3831,15 @@ export function EconomyModule({
                             {pol.annual_cost.toFixed(2)} €
                           </div>
                           <div style={{ fontSize: "0.7rem", color: "var(--apple-text-secondary)" }}>
-                            {(pol.annual_cost / 12).toFixed(2)} €/mes
+                            {pol.payment_frequency === "3_plazos"
+                              ? `${(pol.annual_cost / 3).toFixed(2)} €/plazo (3 meses)`
+                              : pol.payment_frequency === "2_plazos" || pol.payment_frequency === "semestral"
+                              ? `${(pol.annual_cost / 2).toFixed(2)} €/plazo (2 meses)`
+                              : pol.payment_frequency === "trimestral"
+                              ? `${(pol.annual_cost / 4).toFixed(2)} €/trimestre`
+                              : pol.payment_frequency === "mensual"
+                              ? `${(pol.annual_cost / 12).toFixed(2)} €/mes`
+                              : "Pago único anual"}
                           </div>
                         </div>
                         <button

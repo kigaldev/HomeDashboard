@@ -318,4 +318,24 @@ describe("repo + db (PGlite en memoria)", () => {
       expect(afterDelete.savingsAccount.balance).toBe(500);
     });
   });
+
+  describe("computeInsuranceCostInMonth (cobro real por plazos)", () => {
+    it("cobra los seguros 3_plazos únicamente en sus 3 meses reales (sin repartir en 12 meses)", () => {
+      const ford = { annual_cost: 674.24, payment_frequency: "3_plazos", renewal_date: "2026-05-27" };
+      expect(repo.computeInsuranceCostInMonth(ford, "2026-05").cost).toBe(224.75);
+      expect(repo.computeInsuranceCostInMonth(ford, "2026-06").cost).toBe(224.75);
+      expect(repo.computeInsuranceCostInMonth(ford, "2026-07").cost).toBe(224.75);
+      expect(repo.computeInsuranceCostInMonth(ford, "2026-12").cost).toBe(0);
+
+      const lynk = { annual_cost: 705, payment_frequency: "3_plazos", renewal_date: "2026-10-13" };
+      expect(repo.computeInsuranceCostInMonth(lynk, "2026-10").cost).toBe(235);
+      expect(repo.computeInsuranceCostInMonth(lynk, "2026-11").cost).toBe(235);
+      expect(repo.computeInsuranceCostInMonth(lynk, "2026-12").cost).toBe(235);
+      expect(repo.computeInsuranceCostInMonth(lynk, "2027-01").cost).toBe(0);
+
+      const hogar = { annual_cost: 600, payment_frequency: "anual", renewal_date: "2026-09-05" };
+      expect(repo.computeInsuranceCostInMonth(hogar, "2026-09").cost).toBe(600);
+      expect(repo.computeInsuranceCostInMonth(hogar, "2026-12").cost).toBe(0);
+    });
+  });
 });
