@@ -259,6 +259,24 @@ create table if not exists savings_movements (
   created_at timestamptz not null default now()
 );
 
+create table if not exists domotic_action_proposals (
+  id serial primary key,
+  domain text not null check (domain in ('heating','alarm','solar','security','energy')),
+  title text not null,
+  reason text not null,
+  actions_json jsonb not null default '[]'::jsonb,
+  risk_level text not null default 'medium' check (risk_level in ('low','medium','high','critical')),
+  status text not null default 'pending' check (status in ('pending','approved','rejected','executed','expired','failed')),
+  source text not null default 'qwen4_autonomous',
+  model_name text,
+  expires_at timestamptz not null,
+  decided_at timestamptz,
+  decided_by text,
+  execution_result text,
+  telegram_message_id text,
+  created_at timestamptz not null default now()
+);
+
 -- Migraciones seguras para columnas y tiendas actualizadas
 alter table school_menu add column if not exists dinner_recommendation text;
 alter table receipts add column if not exists company_name text;

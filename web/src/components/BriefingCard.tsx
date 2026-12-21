@@ -1,9 +1,21 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useMemo, type ReactNode } from "react";
 import { generateBriefingAction } from "@/app/actions";
 import type { DayWeather } from "@/lib/weather";
 import { kidsOutfit, weatherLabel } from "@/lib/weather";
+import { parseSafeBriefingNodes, type SafeBriefingNode } from "@/lib/safeHtml";
+
+function renderSafeNodes(nodes: SafeBriefingNode[], prefix = "n"): ReactNode[] {
+  return nodes.map((node, idx) => {
+    const key = `${prefix}-${idx}`;
+    if (node.type === "text") return node.value;
+    if (node.type === "br") return <br key={key} />;
+    if (node.type === "b") return <strong key={key}>{renderSafeNodes(node.children, key)}</strong>;
+    if (node.type === "i") return <em key={key}>{renderSafeNodes(node.children, key)}</em>;
+    return <code key={key}>{renderSafeNodes(node.children, key)}</code>;
+  });
+}
 
 export function BriefingCard({
   initialContent,
@@ -20,6 +32,7 @@ export function BriefingCard({
   const [kind, setKind] = useState<"morning" | "evening">("morning");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const safeNodes = useMemo(() => renderSafeNodes(parseSafeBriefingNodes(content)), [content]);
 
   const handleGenerate = (k: "morning" | "evening") => {
     setKind(k);
@@ -259,7 +272,7 @@ export function BriefingCard({
               </div>
             )}
 
-            {/* Cuerpo del Briefing */}
+            {/* Cuerpo del Briefing (renderizado seguro sin dangerouslySetInnerHTML) */}
             <div
               style={{
                 lineHeight: 1.65,
@@ -272,8 +285,9 @@ export function BriefingCard({
                 opacity: isPending ? 0.5 : 1,
                 transition: "opacity 0.2s ease",
               }}
-              dangerouslySetInnerHTML={{ __html: content }}
-            />
+            >
+              {safeNodes}
+            </div>
 
             {isPending && (
               <div

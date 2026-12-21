@@ -34,6 +34,8 @@ import { handleBotMessage, handleBotPhoto, handleBotDocument } from "./lib/bot";
 import { syncMontessoriMenu } from "./lib/schoolMenu";
 import { syncGoogleCalendars } from "./lib/gcal";
 import { runNightBatteryCheck, runDaytimeSurplusCheck, runMorningModeRestore, runOpportunityPushCheck } from "./lib/solarAutopilot";
+import { runQwenDomoticsEvaluation } from "./lib/domoticsAgent";
+import { handleTelegramCallbackQuery, notifyNewDomoticProposal } from "./lib/telegramDomotics";
 import { isPushConfigured, sendPushToAll } from "./lib/push";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -205,6 +207,27 @@ function setupCron() {
     },
     { timezone: "Europe/Madrid" },
   );
+
+  // Agente Domótico Local (Qwen 4 en Mini PC): evaluación autónoma con autorización HITL
+  const domoticsCron = process.env.DOMOTICS_AGENT_CRON || "*/20 * * * *";
+  if (process.env.DOMOTICS_AGENT_ENABLED !== "false") {
+    console.log(`[worker] Agente Domótico Qwen 4 programado: ${domoticsCron}`);
+    cron.schedule(
+      domoticsCron,
+      async () => {
+        try {
+          const res = await runQwenDomoticsEvaluation({ trigger: "cron" });
+          if (res.createdProposal) {
+            console.log(`[worker] [Qwen4] Nueva propuesta #${res.createdProposal.id}: ${res.createdProposal.title}`);
+            await notifyNewDomoticProposal(res.createdProposal);
+          }
+        } catch (err) {
+          console.error("[worker] Error en evaluación domótica Qwen 4:", err);
+        }
+      },
+      { timezone: "Europe/Madrid" },
+    );
+  }
 }
 
 // ── Telegram Long Polling ──────────────────────────────────
@@ -226,6 +249,14 @@ async function pollTelegram() {
         if (data.ok && Array.isArray(data.result)) {
           for (const u of data.result) {
             offset = u.update_id + 1;
+            if (u.callback_query) {
+              try {
+                await handleTelegramCallbackQuery(u.callback_query, ALLOWED);
+              } catch (err) {
+                console.error("[worker] [Telegram] Error procesando callback_query:", err);
+              }
+              continue;
+            }
             const msg = u.message;
             if (!msg) continue;
 

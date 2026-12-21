@@ -1,7 +1,17 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { handleBotMessage, handleBotPhoto, handleBotDocument } from "@/lib/bot";
+import { handleTelegramCallbackQuery } from "@/lib/telegramDomotics";
+import { getActiveMemberId } from "@/lib/session";
 import { q } from "@/lib/db";
+
+function safeEquals(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
 
 export const maxDuration = 60;
 
@@ -87,6 +97,15 @@ export async function GET(req: Request) {
   const setupWebhook = url.searchParams.get("set_webhook");
 
   if (setupWebhook && TOKEN) {
+    const activeMember = await getActiveMemberId();
+    const authToken = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "")?.trim();
+    const ingestToken = process.env.INGEST_TOKEN?.trim();
+    if (!activeMember && !safeEquals(authToken, ingestToken)) {
+      return NextResponse.json(
+        { success: false, error: "No autorizado para modificar el webhook." },
+        { status: 401 },
+      );
+    }
     try {
       // Por seguridad estricta: Solo permitir registrar el webhook hacia el mismo dominio de la aplicación
       const webhookTarget = `${url.origin}/api/telegram`;
@@ -137,8 +156,23 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "TELEGRAM_BOT_TOKEN no configurado" }, { status: 503 });
   }
 
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (webhookSecret) {
+    const providedSecret = req.headers.get("x-telegram-bot-api-secret-token")?.trim();
+    if (!safeEquals(providedSecret, webhookSecret)) {
+      return NextResponse.json({ error: "Unauthorized webhook secret" }, { status: 401 });
+    }
+  }
+
   try {
     const update = await req.json();
+    if (update?.callback_query) {
+      await handleTelegramCallbackQuery(update.callback_query, ALLOWED);
+      try {
+        revalidatePath("/");
+      } catch {}
+      return NextResponse.json({ ok: true });
+    }
     const msg = update?.message;
     if (!msg) {
       return NextResponse.json({ ok: true });

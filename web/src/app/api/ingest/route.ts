@@ -1,12 +1,20 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { upsertExternalEvents, setSchoolMenu } from "@/lib/repo";
 
+function safeTokenMatch(provided: string | undefined, expected: string | undefined): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export async function POST(req: Request) {
-  const token = req.headers.get("authorization")?.replace("Bearer ", "")?.trim();
+  const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "")?.trim();
   const expected = process.env.INGEST_TOKEN?.trim();
 
-  // Validación de seguridad estricta: Rechazar si no está configurado INGEST_TOKEN o si no coincide
-  if (!expected || token !== expected) {
+  // Validación de seguridad estricta en tiempo constante: rechazar si falta o no coincide
+  if (!safeTokenMatch(token, expected)) {
     return NextResponse.json({ error: "Unauthorized: Token inválido o no configurado" }, { status: 401 });
   }
 

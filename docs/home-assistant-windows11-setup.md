@@ -1,5 +1,7 @@
 # Guía Fase 2: Home Assistant en tu Mini PC (Windows 11 Pro) + Conexión a Home Dashboard
 
+> **Configuración sencilla desde el Dashboard:** ya **no hace falta editar `.env.local` a mano**. Puedes rellenar y probar la URL de Home Assistant, `HA_TOKEN`, las entidades de GoodWe/enchufes/Cecotec, SEMS+ y Octopus directamente desde **⚙️ Ajustes del Hogar** dentro de la app.
+
 Esta guía conecta tu instalación fotovoltaica (**GoodWe GW8K-EHA-G20 + Batería 8,3 kWh**), tus **enchufes inteligentes Wi-Fi (coche 10 A + 2 radiadores)**, tu **Cecotec Ready Warm** y tu **piscina** con Home Dashboard.
 
 ---
@@ -103,3 +105,11 @@ Pasos pendientes (5 min):
    - Telemetría local del **GoodWe GW8K-EHA-G20** (reemplazando la latencia de SEMS+ cloud).
    - Selector de modo de batería (**Autoconsumo / Carga Valle / Backup**).
    - Interruptores ON/OFF con consumo en vatios (W) de todos tus dispositivos.
+
+---
+
+## 5. Fase 3: Caldera Ferroli Connect, Alarma Verisure/Arlo y Agente Local Qwen 4
+
+Para integrar la climatización de gas, la seguridad (alarma, sensores, fotodetectores y cámaras Arlo) y el agente autónomo local con autorización humana, consulta la guía dedicada:
+
+- [domotics-ferroli-verisure-qwen4-setup.md](./domotics-ferroli-verisure-qwen4-setup.md)

@@ -330,6 +330,8 @@ export function ProfileLoginModal({
                     <option value="resumen">Hoy (Resumen)</option>
                     <option value="compra">Compra</option>
                     <option value="economia">Economía</option>
+                    <option value="optimizacion">Optimización Solar</option>
+                    <option value="domotica">Domótica</option>
                     <option value="familia">Familia</option>
                     <option value="agenda">Agenda (en Familia)</option>
                     <option value="peques">Peques (en Familia)</option>

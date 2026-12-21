@@ -12,7 +12,7 @@ function template(kind: BriefingKind, s: Snapshot): string {
   const L: string[] = [];
   const x = escapeHtml;
   L.push(kind === "morning" ? `☀️ <b>Buenos días</b> · ${longDate(s.date)}` : `🌙 <b>Mañana</b> · ${longDate(s.date)}`);
-  if (s.birthdays.length) L.push(`🎂 ¡Hoy es el cumple de ${s.birthdays.map((m) => m.name).join(" y ")}!`);
+  if (s.birthdays.length) L.push(`🎂 ¡Hoy es el cumple de ${s.birthdays.map((m) => x(m.name)).join(" y ")}!`);
   if (s.day) {
     const w = weatherLabel(s.day.code);
     L.push(`\n${w.icon} <b>Tiempo:</b> ${w.text}, ${s.day.tMin}° → ${s.day.tMax}°${s.day.rainProb >= 30 ? `, lluvia ${s.day.rainProb}%` : ""}`);

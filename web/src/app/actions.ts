@@ -5,7 +5,7 @@ import {
   getActiveMemberId, setActiveMemberCookie, clearActiveMemberCookie, grantPinProof, hasPinProof,
 } from "@/lib/session";
 import {
-  parse, formObject, id as idSchema, optId, shoppingForm, taskForm, shortText, longText, imageB64, mime,
+  parse, formObject, id as idSchema, optId, shoppingForm, taskForm, longText, imageB64, mime,
   assignments, pinSchema, optionalPinSchema,
 } from "@/lib/validation";
 import { z } from "zod";
@@ -26,7 +26,6 @@ import {
   addEvent,
   deleteEvent,
   setSchoolRunOverride,
-  setSchoolMenu,
   addHealth,
   completeHealth,
   chooseDinner,
@@ -43,8 +42,7 @@ import {
 } from "@/lib/repo";
 import { ensureDinnerPlans } from "@/lib/dinners";
 import { generateBriefing, type BriefingKind } from "@/lib/briefing";
-import { askAssistant, runAgentInstruction, type AgentActionResult } from "@/lib/assistant";
-import { syncMontessoriMenu } from "@/lib/schoolMenu";
+import { runAgentInstruction, type AgentActionResult } from "@/lib/assistant";
 import { syncGoogleCalendars } from "@/lib/gcal";
 import { optimizeShoppingBasket, type BasketOptimizationResult } from "@/lib/pricesProvider";
 import {
@@ -59,7 +57,7 @@ import {
   type ReceiptActionConfig,
   type ReceiptExecutionResult,
 } from "@/lib/receipts";
-import { markItemConsumed, ensureDemoReceipts, updateEnergyContract, upsertEnergyContract, type EnergyContract, syncFrequentStaples, updateReceiptItemCategory, recordManualExpense } from "@/lib/repo";
+import { markItemConsumed, ensureDemoReceipts, updateEnergyContract, type EnergyContract, updateReceiptItemCategory, recordManualExpense } from "@/lib/repo";
 import { parseEnergyBillText, parseEnergyBillImage } from "@/lib/energy";
 
 export async function addShoppingAction(formData: FormData) {
@@ -74,14 +72,6 @@ export async function quickAddStapleAction(name: string, storeId: number | null)
   const by = await getActiveMemberId();
   await addShopping(v.name, { storeId: v.storeId, by });
   revalidatePath("/");
-}
-
-export async function syncFrequentStaplesAction(): Promise<string[]> {
-  const promoted = await syncFrequentStaples();
-  if (promoted.length > 0) {
-    revalidatePath("/");
-  }
-  return promoted;
 }
 
 export async function toggleShoppingAction(id: number) {
@@ -189,13 +179,6 @@ export async function setSchoolRunOverrideAction(
   revalidatePath("/");
 }
 
-export async function setSchoolMenuAction(date: string, lunch: string) {
-  if (lunch?.trim()) {
-    await setSchoolMenu(date, lunch.trim());
-    revalidatePath("/");
-  }
-}
-
 export async function addHealthAction(formData: FormData) {
   const memberIdStr = formData.get("memberId") as string;
   const kind = (formData.get("kind") as string) || "otro";
@@ -219,11 +202,6 @@ export async function generateBriefingAction(kind: BriefingKind) {
   const content = await generateBriefing(kind);
   revalidatePath("/");
   return content;
-}
-
-export async function askAssistantAction(question: string) {
-  question = parse(z.string().trim().min(1).max(2000), question);
-  return await askAssistant(question);
 }
 
 export async function updateMemberAction(formData: FormData) {
@@ -251,12 +229,6 @@ export async function updateMemberAction(formData: FormData) {
 export async function updateSettingAction(key: string, value: string) {
   await setSetting(key, value);
   revalidatePath("/");
-}
-
-export async function syncMontessoriMenuAction() {
-  const result = await syncMontessoriMenu();
-  revalidatePath("/");
-  return result;
 }
 
 export async function syncGoogleCalendarAction() {
@@ -510,34 +482,6 @@ export async function createManualExpenseAction(data: {
 }
 
 // ── Gastos Periódicos y Recurrentes (Hipoteca, Inversiones, Cuotas...) ──────
-export async function addRecurringExpenseAction(data: {
-  title: string;
-  category?: string;
-  provider?: string;
-  amount: number;
-  frequency?: "mensual" | "2_plazos" | "3_plazos" | "trimestral" | "anual";
-  start_month: string;
-  end_month?: string;
-  day_of_month?: number;
-  notes?: string;
-}) {
-  const { addRecurringExpense } = await import("@/lib/repo");
-  const id = await addRecurringExpense({
-    title: data.title,
-    category: data.category || "Vivienda / Hipoteca",
-    provider: data.provider || null,
-    amount: data.amount,
-    frequency: data.frequency || "mensual",
-    start_month: data.start_month,
-    end_month: data.end_month || null,
-    day_of_month: data.day_of_month || 1,
-    active: true,
-    notes: data.notes || null,
-  });
-  revalidatePath("/");
-  return { success: true, id };
-}
-
 export async function toggleRecurringExpenseActiveAction(id: number) {
   const { toggleRecurringExpenseActive } = await import("@/lib/repo");
   await toggleRecurringExpenseActive(id);
@@ -885,21 +829,6 @@ export async function deleteUtilityBillAction(id: number) {
 }
 
 // ── Recetas & Cenas (Inspirado en Mealie / schema.org) ──────────
-export async function scrapeRecipeUrlAction(url: string) {
-  const { scrapeRecipeUrl } = await import("@/lib/recipeScraper");
-  return await scrapeRecipeUrl(url);
-}
-
-export async function addRecipeIngredientsToShoppingAction(ingredients: string[]) {
-  const { addShopping } = await import("@/lib/repo");
-  for (const ing of ingredients) {
-    if (ing && ing.trim()) {
-      await addShopping(ing.trim());
-    }
-  }
-  revalidatePath("/");
-}
-
 // ── Multimedia & YouTube ──────────────────────────────────────────
 export async function searchYoutubeAction(query: string) {
   const { searchYoutubeVideos } = await import("@/lib/youtube");
@@ -1028,4 +957,280 @@ export async function sendTestPushAction(): Promise<{ ok: boolean; sent: number;
   return res.sent > 0
     ? { ok: true, sent: res.sent }
     : { ok: false, sent: 0, error: "No hay dispositivos suscritos o el servicio push rechazó el envío." };
+}
+
+// ── Domótica Avanzada: Ferroli Connect, Verisure/Arlo & Agente Local Qwen 4 ──
+export async function setFerroliBoilerTempAction(targetTempC: number) {
+  const temp = parse(z.number().finite().min(15).max(23), targetTempC);
+  const { setFerroliBoilerTemperature } = await import("@/lib/homeAssistant");
+  const res = await setFerroliBoilerTemperature(temp);
+  revalidatePath("/");
+  return res;
+}
+
+export async function setFerroliBoilerModeAction(mode: import("@/lib/homeAssistant").BoilerMode) {
+  const validMode = parse(z.enum(["off", "heat", "auto"]), mode);
+  const { setFerroliBoilerMode } = await import("@/lib/homeAssistant");
+  const res = await setFerroliBoilerMode(validMode);
+  revalidatePath("/");
+  return res;
+}
+
+export async function setVerisureAlarmAction(
+  mode: import("@/lib/homeAssistant").AlarmTargetMode,
+  pin?: string,
+): Promise<{ success: boolean; message: string }> {
+  const validMode = parse(
+    z.enum(["disarmed", "armed_home", "armed_night", "armed_away", "armed_custom_bypass"]),
+    mode,
+  );
+
+  if (validMode === "disarmed") {
+    const { isRateLimited, recordFailure, resetFailures, checkPin } = await import("@/lib/session");
+    const rlKey = "alarm_disarm";
+    if (isRateLimited(rlKey)) {
+      return {
+        success: false,
+        message: "Demasiados intentos fallidos de PIN. Espera 15 minutos antes de volver a intentar.",
+      };
+    }
+
+    const cleanPin = (pin || "").trim();
+    if (!/^\d{4,8}$/.test(cleanPin)) {
+      return { success: false, message: "Introduce un código PIN numérico (4–8 dígitos) para desconectar la alarma." };
+    }
+
+    const { getEffectiveConnectionsConfig } = await import("@/lib/connectionsConfig");
+    const effective = await getEffectiveConnectionsConfig();
+    const envAlarmPin = effective.secrets.domoticsAlarmPin.trim();
+    const envDashPin = process.env.DASHBOARD_PIN?.trim() || "";
+    let pinOk = false;
+    let hasAnyPinConfigured = Boolean(envAlarmPin || envDashPin);
+
+    if (envAlarmPin && checkPin(envAlarmPin, cleanPin).ok) {
+      pinOk = true;
+    } else if (!envAlarmPin && envDashPin && checkPin(envDashPin, cleanPin).ok) {
+      pinOk = true;
+    } else if (!envAlarmPin && !envDashPin) {
+      const activeId = await getActiveMemberId();
+      const allMembers = await getMembers();
+      const adultCandidates = activeId
+        ? allMembers.filter((m) => m.id === activeId && m.role === "adult" && m.pin)
+        : allMembers.filter((m) => m.role === "adult" && m.pin);
+      if (adultCandidates.length > 0) {
+        hasAnyPinConfigured = true;
+        for (const m of adultCandidates) {
+          if (await verifyMemberPin(m.id, cleanPin)) {
+            pinOk = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!hasAnyPinConfigured) {
+      return {
+        success: false,
+        message:
+          "No hay PIN configurado en el servidor (añade DOMOTICS_ALARM_PIN, DASHBOARD_PIN o un PIN en tu perfil adulto) para habilitar el desarmado remoto.",
+      };
+    }
+
+    if (!pinOk) {
+      recordFailure(rlKey);
+      return { success: false, message: "Código PIN incorrecto. La alarma permanece protegida." };
+    }
+    resetFailures(rlKey);
+  }
+
+  const { setVerisureAlarmMode } = await import("@/lib/homeAssistant");
+  const res = await setVerisureAlarmMode(validMode);
+  revalidatePath("/");
+  return res;
+}
+
+export async function runQwenDomoticsCheckAction(instruction?: string) {
+  const cleanInstruction = instruction?.trim() ? instruction.trim().slice(0, 400) : undefined;
+  const { runQwenDomoticsEvaluation } = await import("@/lib/domoticsAgent");
+  const { notifyNewDomoticProposal } = await import("@/lib/telegramDomotics");
+  const res = await runQwenDomoticsEvaluation({
+    trigger: "manual",
+    userInstruction: cleanInstruction,
+  });
+  if (res.createdProposal) {
+    await notifyNewDomoticProposal(res.createdProposal).catch(() => {});
+  }
+  revalidatePath("/");
+  return res;
+}
+
+export async function approveDomoticProposalAction(proposalId: number) {
+  const id = parse(idSchema, proposalId);
+  const activeId = await getActiveMemberId();
+  const members = await getMembers();
+  const decidedBy = members.find((m) => m.id === activeId)?.name || "Dashboard";
+  const { executeApprovedProposal } = await import("@/lib/domoticsAgent");
+  const res = await executeApprovedProposal(id, decidedBy);
+  revalidatePath("/");
+  return res;
+}
+
+export async function rejectDomoticProposalAction(proposalId: number) {
+  const id = parse(idSchema, proposalId);
+  const activeId = await getActiveMemberId();
+  const members = await getMembers();
+  const decidedBy = members.find((m) => m.id === activeId)?.name || "Dashboard";
+  const { rejectDomoticProposal } = await import("@/lib/domoticsAgent");
+  const res = await rejectDomoticProposal(id, decidedBy);
+  revalidatePath("/");
+  return res;
+}
+
+export async function updateDomoticsConfigAction(
+  patch: Partial<import("@/lib/domoticsGuardrails").DomoticsAutomationConfig>,
+) {
+  const { saveDomoticsAutomationConfig } = await import("@/lib/repo");
+  const next = await saveDomoticsAutomationConfig(patch);
+  revalidatePath("/");
+  return { success: true, config: next };
+}
+
+// ── Panel Centralizado de Conexiones del Dashboard ────────────────
+export async function getConnectionsConfigForUiAction() {
+  const { getConnectionsConfigForUi } = await import("@/lib/connectionsConfig");
+  return getConnectionsConfigForUi();
+}
+
+export async function saveConnectionsConfigAction(
+  patch: import("@/lib/connectionsShared").ConnectionsPatchInput,
+) {
+  const [
+    { saveConnectionsConfig },
+    { invalidateHomeAssistantCache },
+    { invalidateSemsCache },
+    { invalidateOctopusCache },
+    { invalidateQwenStatusCache },
+  ] = await Promise.all([
+    import("@/lib/connectionsConfig"),
+    import("@/lib/homeAssistant"),
+    import("@/lib/sems"),
+    import("@/lib/octopus"),
+    import("@/lib/domoticsAgent"),
+  ]);
+
+  try {
+    const config = await saveConnectionsConfig(patch);
+    invalidateHomeAssistantCache();
+    invalidateSemsCache();
+    invalidateOctopusCache();
+    invalidateQwenStatusCache();
+    revalidatePath("/");
+    return { ok: true, config, message: "Conexiones guardadas correctamente en base de datos." };
+  } catch (err) {
+    return {
+      ok: false,
+      config: null,
+      message: err instanceof Error ? err.message : "No se pudieron guardar las conexiones.",
+    };
+  }
+}
+
+export async function testHomeAssistantConnectionAction() {
+  const { getHomeAssistantSnapshot, invalidateHomeAssistantCache } = await import("@/lib/homeAssistant");
+  invalidateHomeAssistantCache();
+  const snap = await getHomeAssistantSnapshot(true);
+
+  if (!snap.configured) {
+    return {
+      ok: false,
+      connected: false,
+      message: "Falta la URL de Home Assistant o el Token de larga duración (HA_TOKEN).",
+    };
+  }
+  if (!snap.connected) {
+    return {
+      ok: false,
+      connected: false,
+      message: snap.error || "No se pudo conectar con Home Assistant.",
+    };
+  }
+
+  const devicesOk = snap.devices.filter((d) => d.available).length;
+  const parts = [
+    `GoodWe: ${snap.goodweLive ? `${snap.goodweLive.pvPowerW} W / Bat ${snap.goodweLive.batterySoc}%` : "sin datos aún"}`,
+    `Ferroli: ${snap.boiler.available ? `${snap.boiler.currentTempC ?? "—"} °C` : "pendiente"}`,
+    `Verisure: ${snap.alarm.available ? snap.alarm.state : "pendiente"}`,
+    `Sensores: ${snap.securitySensors.length}`,
+    `Cámaras: ${snap.cameras.length}`,
+    `Enchufes/Clima: ${devicesOk}/${snap.devices.length}`,
+  ];
+
+  return {
+    ok: true,
+    connected: true,
+    message: `Conectado correctamente (${parts.join(" · ")}).`,
+  };
+}
+
+export async function testLocalQwenConnectionAction() {
+  const { getLocalQwenStatus } = await import("@/lib/domoticsAgent");
+  const st = await getLocalQwenStatus(true);
+  if (!st.configured) {
+    return {
+      ok: false,
+      online: false,
+      model: st.model,
+      availableModels: [] as string[],
+      message: st.error || "Falta la URL del servidor local de Qwen 4.",
+    };
+  }
+  if (!st.online) {
+    return {
+      ok: false,
+      online: false,
+      model: st.model,
+      availableModels: [] as string[],
+      message: `No hay respuesta en ${st.baseUrl}: ${st.error || "offline"}`,
+    };
+  }
+  const modelsText = st.availableModels.length > 0 ? st.availableModels.slice(0, 5).join(", ") : st.model;
+  return {
+    ok: true,
+    online: true,
+    model: st.model,
+    availableModels: st.availableModels,
+    message: `Qwen local online en ${st.baseUrl}. Modelos detectados: ${modelsText}.`,
+  };
+}
+
+export async function testSolarCloudConnectionAction(target: "sems" | "octopus") {
+  if (target === "sems") {
+    const { getSemsTelemetry, invalidateSemsCache } = await import("@/lib/sems");
+    invalidateSemsCache();
+    const res = await getSemsTelemetry();
+    if (!res.configured) {
+      return { ok: false, message: "Introduce usuario y contraseña de GoodWe SEMS+." };
+    }
+    if (!res.data) {
+      return { ok: false, message: res.error || "No se pudo iniciar sesión en SEMS+." };
+    }
+    return {
+      ok: true,
+      message: `SEMS+ conectado (${res.data.stationName || "Planta GoodWe"}): ${res.data.pvPowerW} W · Batería ${res.data.batterySoc}%.`,
+    };
+  }
+
+  const { getOctopusSnapshot, invalidateOctopusCache } = await import("@/lib/octopus");
+  invalidateOctopusCache();
+  const res = await getOctopusSnapshot();
+  if (!res.configured) {
+    return { ok: false, message: "Introduce email y contraseña de Octopus Energy España." };
+  }
+  if (!res.data) {
+    return { ok: false, message: res.error || "No se pudo conectar con Octopus Energy." };
+  }
+  return {
+    ok: true,
+    message: `Octopus conectado (cuenta ${res.data.accountNumber}): Solar Wallet ${res.data.solarWalletEur.toFixed(2)} €.`,
+  };
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { getEffectiveConnectionsConfig } from "./connectionsConfig";
 
 export type OctopusAccountSnapshot = {
   accountNumber: string;
@@ -19,14 +20,19 @@ const g = globalThis as unknown as {
   __octopusCache?: { at: number; result: OctopusResult };
 };
 
+export function invalidateOctopusCache() {
+  g.__octopusCache = undefined;
+}
+
 /**
  * Conector Cloud de lectura para Octopus Energy España (API Kraken GraphQL).
- * Requiere OCTOPUS_EMAIL y OCTOPUS_PASSWORD en las variables de entorno.
+ * Lee credenciales desde Ajustes del Hogar o variables de entorno OCTOPUS_*.
  */
 export async function getOctopusSnapshot(): Promise<OctopusResult> {
-  const email = process.env.OCTOPUS_EMAIL?.trim();
-  const password = process.env.OCTOPUS_PASSWORD?.trim();
-  const configuredAccount = process.env.OCTOPUS_ACCOUNT_NUMBER?.trim();
+  const effective = await getEffectiveConnectionsConfig();
+  const email = effective.values.octopusEmail.trim();
+  const password = effective.secrets.octopusPassword.trim();
+  const configuredAccount = effective.values.octopusAccountNumber.trim();
 
   if (!email || !password) {
     return { configured: false, data: null, error: null };

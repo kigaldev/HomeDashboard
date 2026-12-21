@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { getSetting, setSetting } from "./repo";
 import type { DailyEnergyCurvePoint } from "./solarForecast";
+import { getEffectiveConnectionsConfig } from "./connectionsConfig";
 
 export type SolarLiveTelemetry = {
   pvPowerW: number;
@@ -79,6 +80,11 @@ const g = globalThis as unknown as {
   __semsCache?: { at: number; result: SemsResult; meta: SemsDiagMeta };
   __semsErrorCooldown?: { at: number; result: SemsResult; meta: SemsDiagMeta };
 };
+
+export function invalidateSemsCache() {
+  g.__semsCache = undefined;
+  g.__semsErrorCooldown = undefined;
+}
 
 type SemsPlusStation = {
   id: string;
@@ -226,9 +232,10 @@ async function clearCachedSession(): Promise<void> {
 }
 
 async function semsPlusLoginAndDiscover(forceFreshLogin = false): Promise<SemsPlusSession> {
-  const account = process.env.SEMS_ACCOUNT?.trim();
-  const pwd = process.env.SEMS_PASSWORD?.trim();
-  const configuredStationId = process.env.SEMS_STATION_ID?.trim() || "";
+  const effective = await getEffectiveConnectionsConfig();
+  const account = effective.values.semsAccount.trim();
+  const pwd = effective.secrets.semsPassword.trim();
+  const configuredStationId = effective.values.semsStationId.trim();
 
   if (!account || !pwd) {
     return { ok: false, error: "Falta SEMS_ACCOUNT o SEMS_PASSWORD" };
@@ -558,8 +565,9 @@ async function fetchSemsDayCurveWithSession(
 }
 
 async function getSemsTelemetryInternal(): Promise<{ result: SemsResult; meta: SemsDiagMeta }> {
-  const account = process.env.SEMS_ACCOUNT?.trim();
-  const pwd = process.env.SEMS_PASSWORD?.trim();
+  const effective = await getEffectiveConnectionsConfig();
+  const account = effective.values.semsAccount.trim();
+  const pwd = effective.secrets.semsPassword.trim();
 
   if (!account || !pwd) {
     return {
@@ -926,8 +934,9 @@ export async function getSemsDailyBars(daysCount: 7 | 15): Promise<{
 
 /** Diagnóstico seguro (sin exponer contraseñas ni tokens) para /api/solar/status. */
 export async function getSemsDiagnostics() {
-  const account = process.env.SEMS_ACCOUNT?.trim() || "";
-  const pwd = process.env.SEMS_PASSWORD?.trim() || "";
+  const effective = await getEffectiveConnectionsConfig();
+  const account = effective.values.semsAccount.trim();
+  const pwd = effective.secrets.semsPassword.trim();
   const { result, meta } = await getSemsTelemetryInternal();
   return {
     platform: "semsplus.goodwe.com",

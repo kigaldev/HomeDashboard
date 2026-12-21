@@ -29,8 +29,11 @@ import {
   getFinancialEvolution,
   getSavingsSnapshot,
   getSolarAutomationConfig,
+  getDomoticsAutomationConfig,
+  listDomoticProposals,
   syncFrequentStaples,
 } from "@/lib/repo";
+import { getLocalQwenStatus } from "@/lib/domoticsAgent";
 import { getWeather } from "@/lib/weather";
 import { getSolarForecast } from "@/lib/solarForecast";
 import { getSemsTelemetry } from "@/lib/sems";
@@ -87,6 +90,9 @@ export default async function HomePage() {
     octopusSnapshot,
     haSnapshot,
     solarAutomationConfig,
+    domoticsConfig,
+    domoticProposals,
+    qwenStatus,
     savingsSnapshot,
   ] = await Promise.all([
     getMembers(),
@@ -120,6 +126,9 @@ export default async function HomePage() {
     getOctopusSnapshot().catch(() => null),
     getHomeAssistantSnapshot().catch(() => null),
     getSolarAutomationConfig().catch(() => null),
+    getDomoticsAutomationConfig().catch(() => null),
+    listDomoticProposals(30).catch(() => []),
+    getLocalQwenStatus().catch(() => null),
     getSavingsSnapshot().catch(() => null),
   ]);
 
@@ -200,6 +209,9 @@ export default async function HomePage() {
       octopusSnapshot={octopusSnapshot}
       haSnapshot={haSnapshot}
       solarAutomationConfig={solarAutomationConfig}
+      domoticsConfig={domoticsConfig}
+      domoticProposals={domoticProposals}
+      qwenStatus={qwenStatus}
       savingsSnapshot={savingsSnapshot}
       dbStatus={getDbStatus()}
     />

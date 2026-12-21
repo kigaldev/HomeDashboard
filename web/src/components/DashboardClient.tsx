@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Header } from "./Header";
 import { BriefingCard } from "./BriefingCard";
@@ -8,39 +9,80 @@ import { DinnerCard } from "./DinnerCard";
 import { ShoppingModule } from "./ShoppingModule";
 import { TasksModule } from "./TasksModule";
 import { KidsModule } from "./KidsModule";
-import { CalendarModule } from "./CalendarModule";
-import { EconomyModule } from "./EconomyModule";
-import { SolarOptimizationModule } from "./SolarOptimizationModule";
-import { MultimediaModule } from "./MultimediaModule";
 import { NewsWidget } from "./NewsWidget";
 import { WeatherDetailWidget } from "./WeatherDetailWidget";
 import { FamilyPhotoFrame } from "./FamilyPhotoFrame";
 import { MiniUpcomingAgenda } from "./MiniUpcomingAgenda";
-import { AmbientScreensaver } from "./AmbientScreensaver";
-import { AiAssistantModal } from "./AiAssistantModal";
-import { SettingsModal } from "./SettingsModal";
-import { ProfileLoginModal } from "./ProfileLoginModal";
+
+function SlideLoadingPlaceholder({ label }: { label: string }) {
+  return (
+    <div
+      className="liquid-glass"
+      style={{
+        padding: "2rem",
+        textAlign: "center",
+        color: "var(--apple-text-secondary)",
+        fontSize: "0.9rem",
+      }}
+    >
+      Cargando {label}…
+    </div>
+  );
+}
+
+const EconomyModule = dynamic(
+  () => import("./EconomyModule").then((m) => m.EconomyModule),
+  { loading: () => <SlideLoadingPlaceholder label="Economía" /> },
+);
+const SolarOptimizationModule = dynamic(
+  () => import("./SolarOptimizationModule").then((m) => m.SolarOptimizationModule),
+  { loading: () => <SlideLoadingPlaceholder label="Optimización Solar" /> },
+);
+const DomoticsModule = dynamic(
+  () => import("./DomoticsModule").then((m) => m.DomoticsModule),
+  { loading: () => <SlideLoadingPlaceholder label="Domótica" /> },
+);
+const MultimediaModule = dynamic(
+  () => import("./MultimediaModule").then((m) => m.MultimediaModule),
+  { loading: () => <SlideLoadingPlaceholder label="Multimedia" /> },
+);
+const CalendarModule = dynamic(
+  () => import("./CalendarModule").then((m) => m.CalendarModule),
+  { loading: () => <SlideLoadingPlaceholder label="Agenda" /> },
+);
+const AmbientScreensaver = dynamic(
+  () => import("./AmbientScreensaver").then((m) => m.AmbientScreensaver),
+  { ssr: false },
+);
+const AiAssistantModal = dynamic(
+  () => import("./AiAssistantModal").then((m) => m.AiAssistantModal),
+  { ssr: false },
+);
+const SettingsModal = dynamic(
+  () => import("./SettingsModal").then((m) => m.SettingsModal),
+  { ssr: false },
+);
+const ProfileLoginModal = dynamic(
+  () => import("./ProfileLoginModal").then((m) => m.ProfileLoginModal),
+  { ssr: false },
+);
 import type { NewsItem } from "@/lib/news";
 import type { CommuteTraffic } from "@/lib/traffic";
 import type { SolarForecast } from "@/lib/solarForecast";
 import type { SemsResult } from "@/lib/sems";
 import type { OctopusResult } from "@/lib/octopus";
 import type { HomeAssistantSnapshot } from "@/lib/homeAssistant";
-import type { SolarAutomationConfig, SavingsSnapshot } from "@/lib/repo";
+import type { SolarAutomationConfig, SavingsSnapshot, DomoticProposal } from "@/lib/repo";
+import type { DomoticsAutomationConfig } from "@/lib/domoticsGuardrails";
+import type { LocalQwenStatus } from "@/lib/domoticsAgent";
 import {
   IconHome,
   IconCart,
   IconEconomy,
   IconFamily,
-  IconCalendar,
-  IconSparkles,
-  IconClock,
-  IconEnergy,
-  IconLocation,
   IconChevronDown,
   IconChevronRight,
 } from "./Icons";
-import { timeOf } from "@/lib/dates";
 import type {
   Member,
   ShoppingItem,
@@ -72,6 +114,7 @@ const CARDS = [
   { id: "compra", label: "Compra", icon: (s = 16) => <IconCart size={s} /> },
   { id: "economia", label: "Economía", icon: (s = 16) => <IconEconomy size={s} /> },
   { id: "optimizacion", label: "Optimización", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>☀️</span> },
+  { id: "domotica", label: "Domótica", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🏠</span> },
   { id: "familia", label: "Familia", icon: (s = 16) => <IconFamily size={s} /> },
   { id: "multimedia", label: "Multimedia", icon: (s = 16) => <span style={{ fontSize: `${s}px`, lineHeight: 1 }}>🎵</span> },
 ] as const;
@@ -130,6 +173,9 @@ export function DashboardClient({
   octopusSnapshot = null,
   haSnapshot = null,
   solarAutomationConfig = null,
+  domoticsConfig = null,
+  domoticProposals = [],
+  qwenStatus = null,
   savingsSnapshot = null,
   dbStatus,
 }: {
@@ -172,6 +218,9 @@ export function DashboardClient({
   octopusSnapshot?: OctopusResult | null;
   haSnapshot?: HomeAssistantSnapshot | null;
   solarAutomationConfig?: SolarAutomationConfig | null;
+  domoticsConfig?: DomoticsAutomationConfig | null;
+  domoticProposals?: DomoticProposal[];
+  qwenStatus?: LocalQwenStatus | null;
   savingsSnapshot?: SavingsSnapshot | null;
   dbStatus?: { mode: string; hasDatabaseUrl: boolean; lastError: string | null };
 }) {
@@ -200,6 +249,17 @@ export function DashboardClient({
     };
   }, [router]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
+  const [visitedSlides, setVisitedSlides] = useState<Set<number>>(() => new Set([0, 1]));
+  const shouldRenderSlide = (idx: number) =>
+    idx <= 1 || Math.abs(idx - activeCardIndex) <= 1 || visitedSlides.has(idx);
+  const markSlideVisited = (idx: number) => {
+    setVisitedSlides((prev) => {
+      if (prev.has(idx)) return prev;
+      const next = new Set(prev);
+      next.add(idx);
+      return next;
+    });
+  };
   const deckRef = useRef<HTMLDivElement>(null);
   const tabBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const isProgrammaticScroll = useRef(false);
@@ -232,22 +292,24 @@ export function DashboardClient({
   // Estados colapsables para los módulos de la pestaña Familia
   const [familyKidsOpen, setFamilyKidsOpen] = useState(true);
   const [familyTasksOpen, setFamilyTasksOpen] = useState(true);
-  const [familyAgendaOpen, setFamilyAgendaOpen] = useState(false);
+  const [familyAgendaOpen, setFamilyAgendaOpen] = useState(
+    () => activeMember?.preferred_tab === "agenda",
+  );
   const agendaSectionRef = useRef<HTMLDivElement>(null);
 
   const pendingTasksCount = (tasks || []).filter((t) => !t.done).length;
-
-  const memberMap = new Map((members || []).map((m) => [m.id, m]));
-
-  const todayEvents = (events || [])
-    .filter((ev) => ev.starts_at && ev.starts_at.slice(0, 10) === today)
-    .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const pendingDomoticsCount = (domoticProposals || []).filter((p) => p.status === "pending").length;
+  const menuItems = CARDS.map((c) =>
+    c.id === "domotica" && pendingDomoticsCount > 0
+      ? { ...c, label: `Domótica (${pendingDomoticsCount})` }
+      : c,
+  );
 
   // Abrir la sección de Agenda dentro de Familia
   const openFamilyAgenda = () => {
     setFamilyAgendaOpen(true);
     const targetIdx = CARDS.findIndex((c) => c.id === "familia");
-    goToCard(targetIdx >= 0 ? targetIdx : 5);
+    goToCard(targetIdx >= 0 ? targetIdx : 6);
     setTimeout(() => {
       agendaSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 450);
@@ -257,6 +319,7 @@ export function DashboardClient({
   const goToCard = (index: number) => {
     if (index < 0 || index >= CARDS.length) return;
     setActiveCardIndex(index);
+    markSlideVisited(index);
     isProgrammaticScroll.current = true;
     if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
 
@@ -281,6 +344,7 @@ export function DashboardClient({
     const newIndex = Math.round(scrollLeft / clientWidth);
     if (newIndex >= 0 && newIndex < CARDS.length && newIndex !== activeCardIndex) {
       setActiveCardIndex(newIndex);
+      markSlideVisited(newIndex);
     }
   };
 
@@ -292,28 +356,37 @@ export function DashboardClient({
     }
   }, [activeCardIndex]);
 
-  // Selección inicial según pestaña favorita de perfil
+  // Selección inicial por ?tab=... en URL (notificaciones push) o pestaña favorita de perfil
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam) {
+        const byUrl = CARDS.findIndex((c) => c.id === tabParam);
+        if (byUrl >= 0) {
+          setTimeout(() => goToCard(byUrl), 0);
+          return;
+        }
+      }
+    }
     const pref = activeMember?.preferred_tab;
     if (pref) {
-      if (pref === "agenda") {
-        setFamilyAgendaOpen(true);
-      }
       const target = CARDS.findIndex(
         (c) =>
           c.id === pref ||
           (pref === "cenas" && c.id === "cenas") ||
           (pref === "tips" && c.id === "optimizacion") ||
           (pref === "energia" && c.id === "optimizacion") ||
+          (pref === "domotica" && c.id === "domotica") ||
           (pref === "tickets" && c.id === "economia") ||
           (pref === "peques" && c.id === "familia") ||
           (pref === "tareas" && c.id === "familia") ||
           (pref === "agenda" && c.id === "familia")
       );
       if (target > 0) {
-        goToCard(target);
+        setTimeout(() => goToCard(target), 0);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── Modo FONDO DE PANTALLA: Inactividad tras 30 segundos ──
@@ -367,7 +440,7 @@ export function DashboardClient({
         onOpenAssistant={() => handleOpenAssistant()}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenProfile={() => setIsProfileOpen(true)}
-        menuItems={CARDS}
+        menuItems={menuItems}
         activeTabIndex={activeCardIndex}
         onSelectTab={goToCard}
         onTriggerScreensaver={() => setIsScreensaverActive(true)}
@@ -454,66 +527,94 @@ export function DashboardClient({
         {/* 🃏 Tarjeta 3: Compra */}
         <div className="deck-slide">
           <div className="deck-card">
-            <ShoppingModule
-              items={shoppingItems}
-              stores={stores}
-              staples={staples}
-              members={members}
-              currentMemberId={currentMemberId}
-            />
+            {shouldRenderSlide(2) ? (
+              <ShoppingModule
+                items={shoppingItems}
+                stores={stores}
+                staples={staples}
+                members={members}
+                currentMemberId={currentMemberId}
+              />
+            ) : (
+              <SlideLoadingPlaceholder label="Compra" />
+            )}
           </div>
         </div>
 
         {/* 🃏 Tarjeta 4: Economía & Patrimonio Familiar (Unificada) */}
         <div className="deck-slide">
           <div className="deck-card">
-            <EconomyModule
-              receipts={receipts}
-              perishables={perishables}
-              monthlyExpenses={monthlyExpenses}
-              monthlyExpensesByMonth={monthlyExpensesByMonth}
-              currentMonthStr={currentMonthStr}
-              priceComparisons={priceComparisons}
-              habits={habits}
-              energyContracts={energyContracts}
-              todayWeather={todayWeather}
-              insurances={insurances}
-              warranties={warranties}
-              utilityBills={utilityBills}
-              recurringExpenses={recurringExpenses}
-              monthlyIncomes={monthlyIncomes}
-              incomeEvolution={incomeEvolution}
-              members={members}
-              solarForecast={solarForecast}
-              semsTelemetry={semsTelemetry}
-              octopusSnapshot={octopusSnapshot}
-              haSnapshot={haSnapshot}
-              solarAutomationConfig={solarAutomationConfig}
-              savingsSnapshot={savingsSnapshot}
-              dbStatus={dbStatus}
-            />
+            {shouldRenderSlide(3) ? (
+              <EconomyModule
+                receipts={receipts}
+                perishables={perishables}
+                monthlyExpenses={monthlyExpenses}
+                monthlyExpensesByMonth={monthlyExpensesByMonth}
+                currentMonthStr={currentMonthStr}
+                priceComparisons={priceComparisons}
+                habits={habits}
+                energyContracts={energyContracts}
+                todayWeather={todayWeather}
+                insurances={insurances}
+                warranties={warranties}
+                utilityBills={utilityBills}
+                recurringExpenses={recurringExpenses}
+                monthlyIncomes={monthlyIncomes}
+                incomeEvolution={incomeEvolution}
+                members={members}
+                solarForecast={solarForecast}
+                semsTelemetry={semsTelemetry}
+                octopusSnapshot={octopusSnapshot}
+                haSnapshot={haSnapshot}
+                solarAutomationConfig={solarAutomationConfig}
+                savingsSnapshot={savingsSnapshot}
+                dbStatus={dbStatus}
+              />
+            ) : (
+              <SlideLoadingPlaceholder label="Economía" />
+            )}
           </div>
         </div>
 
         {/* 🃏 Tarjeta 5: Optimización Energética, Solar (SEMS+) & Control Domótico */}
         <div className="deck-slide">
           <div className="deck-card">
-            <SolarOptimizationModule
-              energyContracts={energyContracts}
-              insurances={insurances}
-              warranties={warranties}
-              priceComparisons={priceComparisons}
-              todayWeather={todayWeather}
-              solarForecast={solarForecast}
-              semsTelemetry={semsTelemetry}
-              octopusSnapshot={octopusSnapshot}
-              haSnapshot={haSnapshot}
-              solarAutomationConfig={solarAutomationConfig}
-            />
+            {shouldRenderSlide(4) ? (
+              <SolarOptimizationModule
+                energyContracts={energyContracts}
+                insurances={insurances}
+                warranties={warranties}
+                priceComparisons={priceComparisons}
+                todayWeather={todayWeather}
+                solarForecast={solarForecast}
+                semsTelemetry={semsTelemetry}
+                octopusSnapshot={octopusSnapshot}
+                haSnapshot={haSnapshot}
+                solarAutomationConfig={solarAutomationConfig}
+              />
+            ) : (
+              <SlideLoadingPlaceholder label="Optimización Solar" />
+            )}
           </div>
         </div>
 
-        {/* 🃏 Tarjeta 6: Familia & Hogar (Peques, Tareas & Agenda Integradas) */}
+        {/* 🃏 Tarjeta 6: Domótica (Ferroli Connect, Alarma Verisure/Arlo & Agente Local Qwen 4) */}
+        <div className="deck-slide">
+          <div className="deck-card">
+            {shouldRenderSlide(5) ? (
+              <DomoticsModule
+                haSnapshot={haSnapshot}
+                domoticsConfig={domoticsConfig}
+                proposals={domoticProposals}
+                qwenStatus={qwenStatus}
+              />
+            ) : (
+              <SlideLoadingPlaceholder label="Domótica" />
+            )}
+          </div>
+        </div>
+
+        {/* 🃏 Tarjeta 7: Familia & Hogar (Peques, Tareas & Agenda Integradas) */}
         <div className="deck-slide">
           <div className="deck-card">
             {/* Sección 1: Peques (Cole & Salud) */}
@@ -799,7 +900,11 @@ export function DashboardClient({
         {/* 🃏 Tarjeta 8: Centro Multimedia & Web Kiosk (Spotify Connect, YouTube, Navegador Chrome) */}
         <div className="deck-slide">
           <div className="deck-card">
-            <MultimediaModule />
+            {shouldRenderSlide(7) ? (
+              <MultimediaModule />
+            ) : (
+              <SlideLoadingPlaceholder label="Multimedia" />
+            )}
           </div>
         </div>
       </div>
@@ -922,41 +1027,49 @@ export function DashboardClient({
         </button>
       </div>
 
-      {/* Modales */}
-      <AiAssistantModal
-        isOpen={isAssistantOpen}
-        onClose={() => {
-          setIsAssistantOpen(false);
-          setAssistantInitialFile(null);
-          setAssistantStartWithVoice(false);
-        }}
-        initialPrompt={assistantInitialPrompt}
-        initialFile={assistantInitialFile}
-        startWithVoice={assistantStartWithVoice}
-      />
+      {/* Modales (montaje bajo demanda para aligerar carga inicial) */}
+      {isAssistantOpen && (
+        <AiAssistantModal
+          isOpen={isAssistantOpen}
+          onClose={() => {
+            setIsAssistantOpen(false);
+            setAssistantInitialFile(null);
+            setAssistantStartWithVoice(false);
+          }}
+          initialPrompt={assistantInitialPrompt}
+          initialFile={assistantInitialFile}
+          startWithVoice={assistantStartWithVoice}
+        />
+      )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        members={members}
-      />
+      {isSettingsOpen && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          members={members}
+        />
+      )}
 
-      <ProfileLoginModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        members={members}
-        currentMemberId={currentMemberId ?? null}
-      />
+      {isProfileOpen && (
+        <ProfileLoginModal
+          isOpen={isProfileOpen}
+          onClose={() => setIsProfileOpen(false)}
+          members={members}
+          currentMemberId={currentMemberId ?? null}
+        />
+      )}
 
       {/* ── Modo FONDO DE PANTALLA (Screensaver tras 30s de inactividad o manual) ── */}
-      <AmbientScreensaver
-        isActive={isScreensaverActive}
-        onDismiss={() => {
-          setIsScreensaverActive(false);
-          resetIdleTimer();
-        }}
-        weather={weather}
-      />
+      {isScreensaverActive && (
+        <AmbientScreensaver
+          isActive={isScreensaverActive}
+          onDismiss={() => {
+            setIsScreensaverActive(false);
+            resetIdleTimer();
+          }}
+          weather={weather}
+        />
+      )}
     </div>
   );
 }

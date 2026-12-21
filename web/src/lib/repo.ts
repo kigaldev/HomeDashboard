@@ -2689,3 +2689,287 @@ export async function deleteSavingsMovement(id: number): Promise<void> {
     await q("update savings_accounts set balance = balance - $1, updated_at = now() where slug = 'savings'", [savingsDelta]);
   }
 }
+
+// ── Domótica Avanzada (Ferroli, Verisure/Arlo & Propuestas Agente Qwen 4) ──
+import {
+  DEFAULT_DOMOTICS_CONFIG,
+  type DomoticPlannedAction,
+  type DomoticProposalDomain,
+  type DomoticProposalRisk,
+  type DomoticProposalStatus,
+  type DomoticsAutomationConfig,
+} from "./domoticsGuardrails";
+export {
+  DEFAULT_DOMOTICS_CONFIG,
+  type DomoticPlannedAction,
+  type DomoticProposalDomain,
+  type DomoticProposalRisk,
+  type DomoticProposalStatus,
+  type DomoticsAutomationConfig,
+} from "./domoticsGuardrails";
+
+export type DomoticProposal = {
+  id: number;
+  domain: DomoticProposalDomain;
+  title: string;
+  reason: string;
+  actions: DomoticPlannedAction[];
+  risk_level: DomoticProposalRisk;
+  status: DomoticProposalStatus;
+  source: string;
+  model_name: string | null;
+  expires_at: string;
+  decided_at: string | null;
+  decided_by: string | null;
+  execution_result: string | null;
+  telegram_message_id: string | null;
+  created_at: string;
+};
+
+let domoticProposalsTableReady: Promise<void> | null = null;
+
+async function ensureDomoticProposalsTable() {
+  if (!domoticProposalsTableReady) {
+    domoticProposalsTableReady = q(`
+      create table if not exists domotic_action_proposals (
+        id serial primary key,
+        domain text not null check (domain in ('heating','alarm','solar','security','energy')),
+        title text not null,
+        reason text not null,
+        actions_json jsonb not null default '[]'::jsonb,
+        risk_level text not null default 'medium' check (risk_level in ('low','medium','high','critical')),
+        status text not null default 'pending' check (status in ('pending','approved','rejected','executed','expired','failed')),
+        source text not null default 'qwen4_autonomous',
+        model_name text,
+        expires_at timestamptz not null,
+        decided_at timestamptz,
+        decided_by text,
+        execution_result text,
+        telegram_message_id text,
+        created_at timestamptz not null default now()
+      )
+    `)
+      .then(() => undefined)
+      .catch((e) => {
+        domoticProposalsTableReady = null;
+        throw e;
+      });
+  }
+  await domoticProposalsTableReady;
+}
+
+type RawProposalRow = {
+  id: number;
+  domain: DomoticProposalDomain;
+  title: string;
+  reason: string;
+  actions_json: unknown;
+  risk_level: DomoticProposalRisk;
+  status: DomoticProposalStatus;
+  source: string;
+  model_name: string | null;
+  expires_at: string | Date;
+  decided_at: string | Date | null;
+  decided_by: string | null;
+  execution_result: string | null;
+  telegram_message_id: string | null;
+  created_at: string | Date;
+};
+
+function mapProposalRow(row: RawProposalRow): DomoticProposal {
+  let actions: DomoticPlannedAction[] = [];
+  if (Array.isArray(row.actions_json)) {
+    actions = row.actions_json as DomoticPlannedAction[];
+  } else if (typeof row.actions_json === "string") {
+    try {
+      const parsed = JSON.parse(row.actions_json);
+      if (Array.isArray(parsed)) actions = parsed as DomoticPlannedAction[];
+    } catch {}
+  }
+  const toIso = (v: string | Date | null): string | null =>
+    v == null ? null : v instanceof Date ? v.toISOString() : String(v);
+  return {
+    id: row.id,
+    domain: row.domain,
+    title: row.title,
+    reason: row.reason,
+    actions,
+    risk_level: row.risk_level,
+    status: row.status,
+    source: row.source,
+    model_name: row.model_name,
+    expires_at: toIso(row.expires_at) ?? new Date().toISOString(),
+    decided_at: toIso(row.decided_at),
+    decided_by: row.decided_by,
+    execution_result: row.execution_result,
+    telegram_message_id: row.telegram_message_id,
+    created_at: toIso(row.created_at) ?? new Date().toISOString(),
+  };
+}
+
+export async function getDomoticsAutomationConfig(): Promise<DomoticsAutomationConfig> {
+  const defaults: DomoticsAutomationConfig = {
+    ...DEFAULT_DOMOTICS_CONFIG,
+    arloAppUrl: process.env.ARLO_APP_URL?.trim() || DEFAULT_DOMOTICS_CONFIG.arloAppUrl,
+    verisureAppUrl: process.env.VERISURE_APP_URL?.trim() || DEFAULT_DOMOTICS_CONFIG.verisureAppUrl,
+  };
+  try {
+    const [row] = await q<{ value: string }>(
+      "select value from settings where key = 'domotics_automation_config' limit 1",
+    );
+    if (!row?.value) return defaults;
+    const parsed = JSON.parse(row.value) as Partial<DomoticsAutomationConfig>;
+    return {
+      ...defaults,
+      ...parsed,
+      allowAutonomousDisarm: false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export async function saveDomoticsAutomationConfig(
+  patch: Partial<DomoticsAutomationConfig>,
+): Promise<DomoticsAutomationConfig> {
+  const current = await getDomoticsAutomationConfig();
+  const next: DomoticsAutomationConfig = {
+    ...current,
+    ...patch,
+    allowAutonomousDisarm: false,
+    boilerMinTempC: Math.max(15, Math.min(22, Number(patch.boilerMinTempC ?? current.boilerMinTempC) || 16)),
+    boilerMaxTempC: Math.max(16, Math.min(23, Number(patch.boilerMaxTempC ?? current.boilerMaxTempC) || 22.5)),
+    proposalTtlMinutes: Math.max(5, Math.min(180, Math.round(Number(patch.proposalTtlMinutes ?? current.proposalTtlMinutes) || 30))),
+  };
+  if (next.boilerMaxTempC < next.boilerMinTempC) {
+    next.boilerMaxTempC = Math.min(23, next.boilerMinTempC + 1);
+  }
+  await q(
+    `insert into settings (key, value) values ('domotics_automation_config', $1)
+     on conflict (key) do update set value = excluded.value`,
+    [JSON.stringify(next)],
+  );
+  return next;
+}
+
+export async function expireStaleDomoticProposals(): Promise<number> {
+  await ensureDomoticProposalsTable();
+  const rows = await q<{ id: number }>(
+    `update domotic_action_proposals
+     set status = 'expired'
+     where status = 'pending' and expires_at < now()
+     returning id`,
+  );
+  return rows.length;
+}
+
+export async function listDomoticProposals(limit = 30): Promise<DomoticProposal[]> {
+  await ensureDomoticProposalsTable();
+  await expireStaleDomoticProposals();
+  const rows = await q<RawProposalRow>(
+    `select id, domain, title, reason, actions_json, risk_level, status, source, model_name,
+            expires_at, decided_at, decided_by, execution_result, telegram_message_id, created_at
+     from domotic_action_proposals
+     order by created_at desc
+     limit $1`,
+    [limit],
+  );
+  return rows.map(mapProposalRow);
+}
+
+export async function getDomoticProposalById(id: number): Promise<DomoticProposal | null> {
+  await ensureDomoticProposalsTable();
+  const [row] = await q<RawProposalRow>(
+    `select id, domain, title, reason, actions_json, risk_level, status, source, model_name,
+            expires_at, decided_at, decided_by, execution_result, telegram_message_id, created_at
+     from domotic_action_proposals
+     where id = $1
+     limit 1`,
+    [id],
+  );
+  return row ? mapProposalRow(row) : null;
+}
+
+export async function createDomoticProposal(input: {
+  domain: DomoticProposalDomain;
+  title: string;
+  reason: string;
+  actions: DomoticPlannedAction[];
+  riskLevel: DomoticProposalRisk;
+  source?: string;
+  modelName?: string | null;
+  ttlMinutes?: number;
+}): Promise<DomoticProposal> {
+  await ensureDomoticProposalsTable();
+  const ttlMs = Math.max(5, input.ttlMinutes ?? 30) * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+  const [row] = await q<RawProposalRow>(
+    `insert into domotic_action_proposals
+       (domain, title, reason, actions_json, risk_level, status, source, model_name, expires_at)
+     values ($1, $2, $3, $4::jsonb, $5, 'pending', $6, $7, $8::timestamptz)
+     returning id, domain, title, reason, actions_json, risk_level, status, source, model_name,
+               expires_at, decided_at, decided_by, execution_result, telegram_message_id, created_at`,
+    [
+      input.domain,
+      input.title.slice(0, 180),
+      input.reason.slice(0, 1200),
+      JSON.stringify(input.actions),
+      input.riskLevel,
+      input.source ?? "qwen4_autonomous",
+      input.modelName ?? null,
+      expiresAt,
+    ],
+  );
+  return mapProposalRow(row);
+}
+
+export async function updateDomoticProposal(
+  id: number,
+  patch: {
+    status?: DomoticProposalStatus;
+    decidedAt?: string | null;
+    decidedBy?: string | null;
+    executionResult?: string | null;
+    telegramMessageId?: string | null;
+  },
+): Promise<DomoticProposal | null> {
+  await ensureDomoticProposalsTable();
+  const [row] = await q<RawProposalRow>(
+    `update domotic_action_proposals
+     set status = coalesce($2, status),
+         decided_at = coalesce($3::timestamptz, decided_at),
+         decided_by = coalesce($4, decided_by),
+         execution_result = coalesce($5, execution_result),
+         telegram_message_id = coalesce($6, telegram_message_id)
+     where id = $1
+     returning id, domain, title, reason, actions_json, risk_level, status, source, model_name,
+               expires_at, decided_at, decided_by, execution_result, telegram_message_id, created_at`,
+    [
+      id,
+      patch.status ?? null,
+      patch.decidedAt ?? null,
+      patch.decidedBy ?? null,
+      patch.executionResult ?? null,
+      patch.telegramMessageId ?? null,
+    ],
+  );
+  return row ? mapProposalRow(row) : null;
+}
+
+export async function hasRecentSimilarProposal(
+  domain: DomoticProposalDomain,
+  title: string,
+  windowMinutes = 60,
+): Promise<boolean> {
+  await ensureDomoticProposalsTable();
+  const sinceIso = new Date(Date.now() - windowMinutes * 60 * 1000).toISOString();
+  const [row] = await q<{ n: number }>(
+    `select count(*)::int as n
+     from domotic_action_proposals
+     where domain = $1
+       and lower(title) = lower($2)
+       and (status = 'pending' or created_at >= $3::timestamptz)`,
+    [domain, title.trim(), sinceIso],
+  );
+  return (row?.n ?? 0) > 0;
+}

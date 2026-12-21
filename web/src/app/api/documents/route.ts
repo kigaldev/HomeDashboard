@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
+import { hasValidFileSignature, resolveSafeChildPath } from "@/lib/fileValidation";
 
 const DOCUMENTS_DIR = path.join(process.cwd(), "public", "documents");
 
@@ -46,10 +47,17 @@ export async function POST(req: Request) {
     const arrayBuffer = await blob.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    if (!hasValidFileSignature(buffer, ext)) {
+      return NextResponse.json(
+        { error: "El contenido real del archivo no coincide con su extensión permitida." },
+        { status: 400 },
+      );
+    }
+
     const timestamp = Date.now();
     const cleanBase = path.basename(rawName, ext).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
     const filename = `doc_${timestamp}_${cleanBase}${ext}`;
-    const targetPath = path.join(DOCUMENTS_DIR, filename);
+    const targetPath = resolveSafeChildPath(DOCUMENTS_DIR, filename);
 
     await fs.writeFile(targetPath, buffer);
 
