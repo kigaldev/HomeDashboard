@@ -7,6 +7,11 @@ delete process.env.DATABASE_URL;
 describe("repo + db (PGlite en memoria)", () => {
   let repo: typeof import("./repo");
   let db: typeof import("./db");
+  const isoDaysAgo = (days: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    return d.toISOString().slice(0, 10);
+  };
 
   beforeAll(async () => {
     db = await import("./db");
@@ -76,7 +81,7 @@ describe("repo + db (PGlite en memoria)", () => {
     for (let i = 0; i < 3; i++) {
       await repo.recordReceipt({
         storeId,
-        date: "2026-11-01",
+        date: isoDaysAgo(2),
         totalAmount: 4.5,
         items: [
           {
@@ -95,7 +100,7 @@ describe("repo + db (PGlite en memoria)", () => {
     // 4ª compra: al superar 3 veces en 30 días, recordReceipt ejecuta syncFrequentStaples automáticamente
     await repo.recordReceipt({
       storeId,
-      date: "2026-11-02",
+      date: isoDaysAgo(1),
       totalAmount: 4.5,
       items: [
         {
@@ -194,7 +199,7 @@ describe("repo + db (PGlite en memoria)", () => {
       // Insertar en price_history con nombres crudos pero canónicamente idénticos
       await repo.recordReceipt({
         storeId: mercadona.id,
-        date: "2026-10-20",
+        date: isoDaysAgo(5),
         totalAmount: 1.5,
         items: [
           { name: "Manzana Roja 2 kg", totalPrice: 1.5, unitPrice: 1.5, category: "Fruta y Verdura", isPerishable: true },
@@ -203,7 +208,7 @@ describe("repo + db (PGlite en memoria)", () => {
 
       await repo.recordReceipt({
         storeId: carrefour.id,
-        date: "2026-10-22",
+        date: isoDaysAgo(3),
         totalAmount: 2.0,
         items: [
           { name: "MANZANA GOLDEN", totalPrice: 2.0, unitPrice: 2.0, category: "Fruta y Verdura", isPerishable: true },
