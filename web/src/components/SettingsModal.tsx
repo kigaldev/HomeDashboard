@@ -161,7 +161,7 @@ export function SettingsModal({
   const [webhookStatusLoading, setWebhookStatusLoading] = useState(false);
   const [webhookMsg, setWebhookMsg] = useState<string | null>(null);
 
-  // Conexiones unificadas (HA, Ferroli, Verisure, Arlo, Qwen 4, SEMS+, Octopus, Telegram)
+  // Conexiones unificadas (HA, Ferroli, Verisure, Arlo, Muse Glimmer 1.5, SEMS+, Octopus, Telegram)
   const [connValues, setConnValues] = useState<DashboardConnectionsValues>(DEFAULT_CONNECTIONS_VALUES);
   const [secretSources, setSecretSources] = useState<Record<SecretFieldKey, SecretSource>>(EMPTY_SECRETS_SRC);
   const [secretDrafts, setSecretDrafts] = useState<Partial<Record<SecretFieldKey, string>>>({});
@@ -537,7 +537,7 @@ export function SettingsModal({
               Ajustes del Hogar y Conexiones
             </h2>
             <p style={{ fontSize: "0.76rem", color: "var(--apple-text-secondary)", margin: 0, marginTop: "0.1rem" }}>
-              Perfiles · Home Assistant · Ferroli · Verisure &amp; Arlo · Qwen 4 · Energía Cloud
+              Perfiles · Home Assistant · Ferroli · Verisure &amp; Arlo · Muse Glimmer 1.5 · Energía Cloud
             </p>
           </div>
         </div>
@@ -557,7 +557,7 @@ export function SettingsModal({
         {(
           [
             { id: "profiles", label: "👥 Perfiles y Calendarios" },
-            { id: "domotics", label: "🏠 Domótica (HA · Ferroli · Verisure · Qwen 4)" },
+            { id: "domotics", label: "🏠 Domótica (HA · Ferroli · Verisure · Muse Glimmer 1.5)" },
             { id: "energy", label: "☀️ Energía Cloud (SEMS+ & Octopus)" },
           ] as const
         ).map((tab) => (
@@ -921,12 +921,12 @@ export function SettingsModal({
             </details>
           </div>
 
-          {/* 4. IA Local Qwen 4 */}
+          {/* 4. IA Local Muse Glimmer 1.5 */}
           <div style={cardStyle}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-              <h3 style={{ fontSize: "0.9rem", fontWeight: 700, margin: 0 }}>4. IA Local Qwen 4 (Mini PC · 100 % Privada)</h3>
+              <h3 style={{ fontSize: "0.9rem", fontWeight: 700, margin: 0 }}>4. IA Local Muse Glimmer 1.5 (Mini PC · 100 % Privada)</h3>
               <button type="button" onClick={handleTestQwen} disabled={qwenTesting} className="btn-ghost" style={{ fontSize: "0.73rem", padding: "0.22rem 0.6rem", color: "var(--apple-blue)", background: "rgba(0,113,227,0.1)", borderRadius: "var(--radius-sm)", fontWeight: 600 }}>
-                {qwenTesting ? "⏳ Probando..." : "🔍 Probar Qwen 4"}
+                {qwenTesting ? "⏳ Probando..." : "🔍 Probar Muse Glimmer 1.5"}
               </button>
             </div>
             <p style={guideTextStyle}>
@@ -946,7 +946,7 @@ export function SettingsModal({
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "0.6rem", alignItems: "end" }}>
               <div>
                 <label style={labelStyle}>Nombre del modelo</label>
-                <input type="text" placeholder="qwen4" value={connValues.domoticsLlmModel} onChange={(e) => updateVal("domoticsLlmModel", e.target.value)} className="input-field" style={{ fontSize: "0.82rem" }} />
+                <input type="text" placeholder="muse-glimmer-1.5" value={connValues.domoticsLlmModel} onChange={(e) => updateVal("domoticsLlmModel", e.target.value)} className="input-field" style={{ fontSize: "0.82rem" }} />
               </div>
               <div>
                 <label style={labelStyle}>Frecuencia de revisión</label>

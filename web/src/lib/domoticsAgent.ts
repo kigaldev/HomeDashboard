@@ -53,7 +53,7 @@ async function resolveLocalQwenConfig(): Promise<{ baseUrl: string; model: strin
   const effective = await getEffectiveConnectionsConfig();
   const baseUrl = effective.values.domoticsLlmBaseUrl.trim().replace(/\/+$/, "");
   if (!baseUrl) return null;
-  const model = (effective.values.domoticsLlmModel || "qwen4").trim();
+  const model = (effective.values.domoticsLlmModel || "muse-glimmer-1.5").trim();
   return { baseUrl, model, agentEnabled: effective.values.domoticsAgentEnabled };
 }
 
@@ -68,7 +68,7 @@ export async function getLocalQwenStatus(forceRefresh = false): Promise<LocalQwe
       configured: false,
       online: false,
       baseUrl: null,
-      model: "qwen4",
+      model: "muse-glimmer-1.5",
       availableModels: [],
       error: "Falta DOMOTICS_LLM_BASE_URL (o LLM_BASE_URL) apuntando al Mini PC.",
     };
@@ -114,7 +114,7 @@ export async function getLocalQwenStatus(forceRefresh = false): Promise<LocalQwe
       baseUrl: cfg.baseUrl,
       model: cfg.model,
       availableModels: [],
-      error: err instanceof Error ? err.message : "Servidor Qwen local inaccesible",
+      error: err instanceof Error ? err.message : "Servidor Muse Glimmer 1.5 local inaccesible",
     };
     gQwen.__qwenStatusCache = { at: Date.now(), status };
     return status;
@@ -122,7 +122,7 @@ export async function getLocalQwenStatus(forceRefresh = false): Promise<LocalQwe
 }
 
 /**
- * Llama EXCLUSIVAMENTE al servidor LLM local (Qwen 4 en el Mini PC).
+ * Llama EXCLUSIVAMENTE al servidor LLM local (Muse Glimmer 1.5 en el Mini PC).
  * Por privacidad, nunca envía telemetría de alarma, cámaras o presencia a la nube.
  */
 async function callLocalQwenJson<T>(
@@ -132,7 +132,7 @@ async function callLocalQwenJson<T>(
 ): Promise<{ ok: boolean; data: T | null; modelUsed: string; error?: string }> {
   const cfg = await resolveLocalQwenConfig();
   if (!cfg) {
-    return { ok: false, data: null, modelUsed: "qwen4", error: "LLM local no configurado." };
+    return { ok: false, data: null, modelUsed: "muse-glimmer-1.5", error: "LLM local no configurado." };
   }
 
   try {
@@ -154,7 +154,7 @@ async function callLocalQwenJson<T>(
     });
 
     if (!res.ok) {
-      return { ok: false, data: null, modelUsed: cfg.model, error: `Qwen local HTTP ${res.status}` };
+      return { ok: false, data: null, modelUsed: cfg.model, error: `Muse Glimmer 1.5 local HTTP ${res.status}` };
     }
 
     const json = (await res.json()) as {
@@ -164,7 +164,7 @@ async function callLocalQwenJson<T>(
     const raw = json.choices?.[0]?.message?.content ?? null;
     const parsed = stripThinkingAndParseJson<T>(raw);
     if (!parsed) {
-      return { ok: false, data: null, modelUsed: json.model || cfg.model, error: "Respuesta JSON no válida de Qwen local." };
+      return { ok: false, data: null, modelUsed: json.model || cfg.model, error: "Respuesta JSON no válida de Muse Glimmer 1.5 local." };
     }
     return { ok: true, data: parsed, modelUsed: json.model || cfg.model };
   } catch (err) {
@@ -172,7 +172,7 @@ async function callLocalQwenJson<T>(
       ok: false,
       data: null,
       modelUsed: cfg.model,
-      error: err instanceof Error ? err.message : "Error conectando con Qwen 4 local.",
+      error: err instanceof Error ? err.message : "Error conectando con Muse Glimmer 1.5 local.",
     };
   }
 }
@@ -274,16 +274,16 @@ export async function runQwenDomoticsEvaluation(opts?: {
     return {
       ok: true,
       localLlmOnline: false,
-      modelUsed: qwenCfg?.model ?? "qwen4",
+      modelUsed: qwenCfg?.model ?? "muse-glimmer-1.5",
       createdProposal: null,
-      analysisSummary: "Agente autónomo Qwen 4 desactivado en ajustes.",
+      analysisSummary: "Agente autónomo Muse Glimmer 1.5 desactivado en ajustes.",
     };
   }
 
   const context = await buildDomoticsContext();
 
   const systemPrompt = [
-    "Eres el Agente Domótico Local (Qwen 4) de Home Dashboard para una vivienda familiar en Salamanca.",
+    "Eres el Agente Domótico Local (Muse Glimmer 1.5) de Home Dashboard para una vivienda familiar en Salamanca.",
     "Tu misión es analizar el estado de la caldera Ferroli Connect (gas Naturgy ~0,0899 €/kWh), la instalación fotovoltaica GoodWe (excedentes 0,07 €/kWh), radiadores/Cecotec, cargador EV y la alarma Verisure (Securitas Direct España).",
     "REGLAS ESTRICTAS DE SEGURIDAD:",
     "1. NUNCA propongas desarmar la alarma Verisure. Solo puedes proponer armar (armed_away, armed_home, armed_night, armed_custom_bypass) cuando tenga sentido claro (ej. noche o casa vacía).",
@@ -326,7 +326,7 @@ export async function runQwenDomoticsEvaluation(opts?: {
       localLlmOnline: false,
       modelUsed: llmRes.modelUsed,
       createdProposal: null,
-      analysisSummary: "Qwen 4 local no respondió en el Mini PC.",
+      analysisSummary: "Muse Glimmer 1.5 local no respondió en el Mini PC.",
       error: llmRes.error,
     };
   }

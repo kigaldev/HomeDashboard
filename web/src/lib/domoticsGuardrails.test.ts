@@ -53,7 +53,7 @@ describe("domoticsGuardrails", () => {
     expect(describeDomoticAction({ type: "device_toggle", deviceId: "radiator_1", turnOn: false })).toContain("Apagar");
   });
 
-  it("stripThinkingAndParseJson elimina <think>...</think> de Qwen 4 y parsea JSON", () => {
+  it("stripThinkingAndParseJson elimina <think>...</think> de Muse Glimmer 1.5 y parsea JSON", () => {
     const raw = `<think>\nAnalizando excedente solar y caldera...\n</think>\n\`\`\`json\n{"shouldPropose":true,"title":"Bajar caldera"}\n\`\`\``;
     const parsed = stripThinkingAndParseJson<{ shouldPropose: boolean; title: string }>(raw);
     expect(parsed).toEqual({ shouldPropose: true, title: "Bajar caldera" });

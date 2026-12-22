@@ -108,7 +108,7 @@ Pasos pendientes (5 min):
 
 ---
 
-## 5. Fase 3: Caldera Ferroli Connect, Alarma Verisure/Arlo y Agente Local Qwen 4
+## 5. Fase 3: Caldera Ferroli Connect, Alarma Verisure/Arlo y Agente Local Muse Glimmer 1.5
 
 Para integrar la climatización de gas, la seguridad (alarma, sensores, fotodetectores y cámaras Arlo) y el agente autónomo local con autorización humana, consulta la guía dedicada:
 

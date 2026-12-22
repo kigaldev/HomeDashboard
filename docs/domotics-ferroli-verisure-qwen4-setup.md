@@ -1,13 +1,13 @@
-# Guía Domótica Fase 3: Ferroli Connect, Alarma Verisure (España) + Cámaras Arlo y Agente Local Qwen 4
+# Guía Domótica Fase 3: Ferroli Connect, Alarma Verisure (España) + Cámaras Arlo y Agente Local Muse Glimmer 1.5
 
-> **Configuración sencilla desde el Dashboard:** una vez añadidas las integraciones en Home Assistant, puedes introducir y probar **Home Assistant, Ferroli Connect, Verisure (incluido el PIN cifrado), Arlo, Qwen 4 local, SEMS+, Octopus y Telegram** directamente desde **⚙️ Ajustes del Hogar** dentro de la app (sin editar `.env.local` a mano).
+> **Configuración sencilla desde el Dashboard:** una vez añadidas las integraciones en Home Assistant, puedes introducir y probar **Home Assistant, Ferroli Connect, Verisure (incluido el PIN cifrado), Arlo, Muse Glimmer 1.5 local, SEMS+, Octopus y Telegram** directamente desde **⚙️ Ajustes del Hogar** dentro de la app (sin editar `.env.local` a mano).
 
 Esta guía documenta cómo conectar en tu **Mini PC Windows 11 Pro** (donde ya corre **Home Assistant en Docker**):
 
 1. **Caldera Ferroli Connect Wi-Fi** (control térmico + coordinación Gas vs Solar).
 2. **Alarma Verisure / Securitas Direct España** (estado, armado total/parcial, desarmado con PIN, sensores y fotodetectores bajo demanda).
 3. **Cámaras de vídeo Arlo** (snapshots vía proxy seguro sin exponer `HA_TOKEN` y acceso directo a Arlo Live).
-4. **Agente Domótico Autónomo Local (Qwen 4)** con flujo *Human-in-the-Loop* (autorización vía **Telegram con botones interactivos**, **Web Push** y **pestaña `🏠 Domótica`** en Home Dashboard).
+4. **Agente Domótico Autónomo Local (Muse Glimmer 1.5)** con flujo *Human-in-the-Loop* (autorización vía **Telegram con botones interactivos**, **Web Push** y **pestaña `🏠 Domótica`** en Home Dashboard).
 
 ---
 
@@ -23,7 +23,7 @@ Esta guía documenta cómo conectar en tu **Mini PC Windows 11 Pro** (donde ya c
                             │                 ▲
         Solo contexto local │                 │ Propuesta JSON validada (Zod)
                             ▼                 │
-                    [Qwen 4 Local (Mini PC :1234)]
+                    [Muse Glimmer 1.5 Local (Mini PC :1234)]
                                     │
                                     ▼
         [Notificación Telegram (✅ Autorizar / ❌ Rechazar) + Push + UI]
@@ -31,7 +31,7 @@ Esta guía documenta cómo conectar en tu **Mini PC Windows 11 Pro** (donde ya c
 
 **Principios de seguridad obligatorios:**
 - Los datos de **alarma, presencia, sensores y cámaras** **nunca** se envían a APIs en la nube (Gemini u otros). El agente domótico usa exclusivamente `DOMOTICS_LLM_BASE_URL` (o `LLM_BASE_URL`) local.
-- **Qwen 4 nunca puede proponer ni ejecutar el desarmado de la alarma.** Los *guardrails* deterministas en TypeScript (`web/src/lib/domoticsGuardrails.ts`) rechazan `alarm_disarm` incluso si el modelo lo intentase.
+- **Muse Glimmer 1.5 nunca puede proponer ni ejecutar el desarmado de la alarma.** Los *guardrails* deterministas en TypeScript (`web/src/lib/domoticsGuardrails.ts`) rechazan `alarm_disarm` incluso si el modelo lo intentase.
 - **Desarmar Verisure** desde Home Dashboard exige **PIN verificado en servidor** (`DOMOTICS_ALARM_PIN`, `DASHBOARD_PIN` o PIN del miembro adulto activo) con límite de intentos (*rate limit*).
 - El navegador **nunca** ve `HA_TOKEN`: las fotos de cámaras se sirven desde `/api/domotics/camera/[entityId]`.
 
@@ -115,12 +115,12 @@ HA_ENTITY_SECURITY_SENSORS= # Opcional CSV de entity_id
 
 ---
 
-## 5. Agente Local Qwen 4 en el Mini PC
+## 5. Agente Local Muse Glimmer 1.5 en el Mini PC
 
 ### 5.1 Levantar el servidor local compatible con OpenAI
 En tu Mini PC Windows 11 Pro (LM Studio, Ollama o llama.cpp):
-- **LM Studio (recomendado):** carga tu modelo **Qwen 4**, activa *Local Server* en el puerto `1234` (API compatible OpenAI `/v1/chat/completions` y `/v1/models`).
-- **Ollama:** expone `http://localhost:11434/v1` (ajusta `DOMOTICS_LLM_BASE_URL` y `DOMOTICS_LLM_MODEL`).
+- **LM Studio (recomendado):** carga tu modelo **Muse Glimmer 1.5** (por ejemplo `meta-models/Muse-Glimmer-1.5-30B` o cuantización GGUF), activa *Local Server* en el puerto `1234` (API compatible OpenAI `/v1/chat/completions` y `/v1/models`).
+- **Ollama:** ejecuta `ollama run muse-glimmer-1.5` y expone `http://localhost:11434/v1` (ajusta `DOMOTICS_LLM_BASE_URL` y `DOMOTICS_LLM_MODEL`).
 
 ### 5.2 Variables de entorno en `web/.env.local` (y `.env` si usas Docker)
 ```env
@@ -129,14 +129,14 @@ DOMOTICS_LLM_BASE_URL=http://localhost:1234/v1
 # Si el worker corre dentro de Docker Compose:
 # DOMOTICS_LLM_BASE_URL=http://host.docker.internal:1234/v1
 
-DOMOTICS_LLM_MODEL=qwen4
+DOMOTICS_LLM_MODEL=muse-glimmer-1.5
 DOMOTICS_AGENT_ENABLED=true
 DOMOTICS_AGENT_CRON=*/20 * * * *
 ```
 
 ### 5.3 Cómo funciona el ciclo autónomo con autorización
-1. Cada 20 minutos (o al pulsar **🤖 Consultar a Qwen 4** en la pestaña `🏠 Domótica`), el worker recoge un *snapshot* local: caldera Ferroli, alarma Verisure, sensores abiertos, batería/excedente GoodWe, enchufes, tiempo en Salamanca, tarifas Naturgy Gas / Octopus Solar y eventos de hoy.
-2. Envía el contexto exclusivamente a **Qwen 4 local** y exige una salida JSON estructurada (se eliminan automáticamente bloques `<think>...</think>` si el modelo razona).
+1. Cada 20 minutos (o al pulsar **🤖 Analizar con Muse Glimmer 1.5** en la pestaña `🏠 Domótica`), el worker recoge un *snapshot* local: caldera Ferroli, alarma Verisure, sensores abiertos, batería/excedente GoodWe, enchufes, tiempo en Salamanca, tarifas Naturgy Gas / Octopus Solar y eventos de hoy.
+2. Envía el contexto exclusivamente a **Muse Glimmer 1.5 local** y exige una salida JSON estructurada (se eliminan automáticamente bloques `<think>...</think>` si el modelo razona).
 3. El validador determinista (`domoticsGuardrails.ts`):
    - Comprueba esquema Zod y límites físicos de caldera (por defecto `15 °C – 23 °C`).
    - Rechaza cualquier intento de `alarm_disarm` o acción fuera de lista blanca.

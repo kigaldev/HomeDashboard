@@ -5,7 +5,7 @@ export type DomoticProposalRisk = "low" | "medium" | "high" | "critical";
 export type DomoticProposalStatus = "pending" | "approved" | "rejected" | "executed" | "expired" | "failed";
 
 /**
- * Acciones domóticas permitidas para propuestas del Agente Local Qwen 4.
+ * Acciones domóticas permitidas para propuestas del Agente Local Muse Glimmer 1.5.
  * POR SEGURIDAD: `alarm_disarm` está estructuralmente excluida. El agente
  * nunca puede proponer ni ejecutar el desarmado de la alarma Verisure.
  */

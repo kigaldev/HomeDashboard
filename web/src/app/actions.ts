@@ -959,7 +959,7 @@ export async function sendTestPushAction(): Promise<{ ok: boolean; sent: number;
     : { ok: false, sent: 0, error: "No hay dispositivos suscritos o el servicio push rechazó el envío." };
 }
 
-// ── Domótica Avanzada: Ferroli Connect, Verisure/Arlo & Agente Local Qwen 4 ──
+// ── Domótica Avanzada: Ferroli Connect, Verisure/Arlo & Agente Local Muse Glimmer 1.5 ──
 export async function setFerroliBoilerTempAction(targetTempC: number) {
   const temp = parse(z.number().finite().min(15).max(23), targetTempC);
   const { setFerroliBoilerTemperature } = await import("@/lib/homeAssistant");
@@ -1181,7 +1181,7 @@ export async function testLocalQwenConnectionAction() {
       online: false,
       model: st.model,
       availableModels: [] as string[],
-      message: st.error || "Falta la URL del servidor local de Qwen 4.",
+      message: st.error || "Falta la URL del servidor local de Muse Glimmer 1.5.",
     };
   }
   if (!st.online) {
@@ -1199,7 +1199,7 @@ export async function testLocalQwenConnectionAction() {
     online: true,
     model: st.model,
     availableModels: st.availableModels,
-    message: `Qwen local online en ${st.baseUrl}. Modelos detectados: ${modelsText}.`,
+    message: `Muse Glimmer 1.5 local online en ${st.baseUrl}. Modelos detectados: ${modelsText}.`,
   };
 }
 

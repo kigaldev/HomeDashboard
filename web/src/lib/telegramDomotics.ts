@@ -44,7 +44,7 @@ export function formatProposalTelegramHtml(proposal: DomoticProposal): string {
   }).format(new Date(proposal.expires_at));
 
   return [
-    `${icon} <b>Propuesta Domótica · Qwen 4 Local</b>`,
+    `${icon} <b>Propuesta Domótica · Muse Glimmer 1.5 Local</b>`,
     `<b>${escapeHtml(proposal.title)}</b>`,
     ``,
     `<i>${escapeHtml(proposal.reason)}</i>`,
@@ -105,7 +105,7 @@ export async function notifyNewDomoticProposal(
   if (isPushConfigured()) {
     const actionsPreview = proposal.actions.map(describeDomoticAction).join(" · ");
     const pushRes = await sendPushToAll({
-      title: `🤖 Qwen 4: ${proposal.title}`,
+      title: `🤖 Muse Glimmer 1.5: ${proposal.title}`,
       body: `${actionsPreview} — Pulsa para autorizar o rechazar.`,
       tag: `dom-proposal-${proposal.id}`,
       url: "/?tab=domotica",

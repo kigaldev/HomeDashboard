@@ -208,14 +208,14 @@ export function DomoticsModule({
           return;
         }
         if (res.createdProposal) {
-          notify("ok", `Propuesta #${res.createdProposal.id} creada por Qwen 4 y enviada para tu autorización.`);
+          notify("ok", `Propuesta #${res.createdProposal.id} creada por Muse Glimmer 1.5 y enviada para tu autorización.`);
           setQwenPrompt("");
           setSubTab("panel");
         } else {
           notify("ok", res.analysisSummary);
         }
       } catch (err) {
-        notify("err", err instanceof Error ? err.message : "Error consultando a Qwen 4 local.");
+        notify("err", err instanceof Error ? err.message : "Error consultando a Muse Glimmer 1.5 local.");
       }
     });
   };
@@ -305,7 +305,7 @@ export function DomoticsModule({
                 Centro Domótico del Hogar
               </h2>
               <p style={{ margin: "0.15rem 0 0", fontSize: "0.8rem", color: "var(--apple-text-secondary)" }}>
-                Ferroli Connect · Alarma Verisure &amp; Arlo · Agente Local Qwen 4 con autorización
+                Ferroli Connect · Alarma Verisure &amp; Arlo · Agente Local Muse Glimmer 1.5 con autorización
               </p>
             </div>
           </div>
@@ -330,7 +330,7 @@ export function DomoticsModule({
               boxShadow: "0 4px 14px rgba(37, 99, 235, 0.3)",
             }}
           >
-            🤖 {isPending ? "Analizando…" : "Analizar con Qwen 4"}
+            🤖 {isPending ? "Analizando…" : "Analizar con Muse Glimmer 1.5"}
           </button>
         </div>
 
@@ -346,7 +346,7 @@ export function DomoticsModule({
             {alarmUi.icon} Verisure: {alarmUi.label}
           </span>
           <span style={badgeStyle(Boolean(qwenStatus?.online))}>
-            🤖 Qwen 4 {qwenStatus?.online ? `Online (${qwenStatus.model})` : "Offline en Mini PC"}
+            🤖 Muse Glimmer 1.5 {qwenStatus?.online ? `Online (${qwenStatus.model})` : "Offline en Mini PC"}
           </span>
           {pendingProposals.length > 0 && (
             <span
@@ -369,7 +369,7 @@ export function DomoticsModule({
               { id: "panel", label: `Control & Autorizaciones${pendingProposals.length ? ` (${pendingProposals.length})` : ""}`, icon: "🎛️" },
               { id: "security", label: `Cámaras & Sensores${alertSensors.length ? ` (${alertSensors.length}!)` : ""}`, icon: "📷" },
               { id: "devices", label: "Clima Eléctrico & Enchufes", icon: "🔌" },
-              { id: "agent", label: "Agente Qwen 4 & Historial", icon: "🤖" },
+              { id: "agent", label: "Agente Muse Glimmer 1.5 & Historial", icon: "🤖" },
             ] as const
           ).map((tab) => {
             const active = subTab === tab.id;
@@ -421,11 +421,11 @@ export function DomoticsModule({
       {/* ── SUBPESTAÑA 1: PANEL (Ferroli + Verisure + Bandeja HITL) ── */}
       {subTab === "panel" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-          {/* Bandeja de Autorizaciones de Qwen 4 */}
+          {/* Bandeja de Autorizaciones de Muse Glimmer 1.5 */}
           <div className="liquid-glass" style={{ padding: "1.15rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.6rem", marginBottom: "0.75rem" }}>
               <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: "var(--apple-text)" }}>
-                🤖 Propuestas de Qwen 4 pendientes de autorización ({pendingProposals.length})
+                🤖 Propuestas de Muse Glimmer 1.5 pendientes de autorización ({pendingProposals.length})
               </h3>
               <span style={{ fontSize: "0.72rem", color: "var(--apple-text-secondary)" }}>
                 100 % local en Mini PC · Nada se ejecuta sin tu permiso
@@ -476,7 +476,7 @@ export function DomoticsModule({
                       </ul>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.2rem" }}>
                         <span style={{ fontSize: "0.72rem", color: "var(--apple-text-tertiary)" }}>
-                          Caduca: {formatTime(p.expires_at)} · Modelo: {p.model_name || "qwen4"}
+                          Caduca: {formatTime(p.expires_at)} · Modelo: {p.model_name || "muse-glimmer-1.5"}
                         </span>
                         <div style={{ display: "flex", gap: "0.5rem" }}>
                           <button
@@ -521,7 +521,7 @@ export function DomoticsModule({
               </div>
             )}
 
-            {/* Petición rápida a Qwen 4 */}
+            {/* Petición rápida a Muse Glimmer 1.5 */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1139,18 +1139,18 @@ export function DomoticsModule({
         </div>
       )}
 
-      {/* ── SUBPESTAÑA 4: AGENTE QWEN 4 & HISTORIAL ── */}
+      {/* ── SUBPESTAÑA 4: AGENTE MUSE GLIMMER 1.5 & HISTORIAL ── */}
       {subTab === "agent" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div className="liquid-glass" style={{ padding: "1.2rem", display: "flex", flexDirection: "column", gap: "0.85rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.6rem" }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 700, color: "var(--apple-text)" }}>
-                  🤖 Agente Local Qwen 4 (Mini PC)
+                  🤖 Agente Local Muse Glimmer 1.5 (Mini PC)
                 </h3>
                 <p style={{ margin: "0.15rem 0 0", fontSize: "0.76rem", color: "var(--apple-text-secondary)" }}>
                   Endpoint: <code>{qwenStatus?.baseUrl || "No configurado"}</code> · Modelo:{" "}
-                  <code>{qwenStatus?.model || "qwen4"}</code>
+                  <code>{qwenStatus?.model || "muse-glimmer-1.5"}</code>
                 </p>
               </div>
               <span style={badgeStyle(Boolean(qwenStatus?.online))}>
@@ -1170,7 +1170,7 @@ export function DomoticsModule({
                 fontWeight: 600,
               }}
             >
-              🔒 Seguridad fija: el desarmado autónomo de la alarma Verisure está permanentemente bloqueado. Qwen 4 nunca envía datos de alarma, cámaras ni presencia a la nube.
+              🔒 Seguridad fija: el desarmado autónomo de la alarma Verisure está permanentemente bloqueado. Muse Glimmer 1.5 nunca envía datos de alarma, cámaras ni presencia a la nube.
             </div>
 
             {/* Ajustes del agente */}

@@ -2690,7 +2690,7 @@ export async function deleteSavingsMovement(id: number): Promise<void> {
   }
 }
 
-// ── Domótica Avanzada (Ferroli, Verisure/Arlo & Propuestas Agente Qwen 4) ──
+// ── Domótica Avanzada (Ferroli, Verisure/Arlo & Propuestas Agente Muse Glimmer 1.5) ──
 import {
   DEFAULT_DOMOTICS_CONFIG,
   type DomoticPlannedAction,

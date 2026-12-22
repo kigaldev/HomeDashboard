@@ -31,7 +31,7 @@ export type DashboardConnectionsValues = {
   haEntityCameras: string;
   verisureAppUrl: string;
   arloAppUrl: string;
-  // IA Local Qwen 4 (Mini PC)
+  // IA Local Muse Glimmer 1.5 (Mini PC)
   domoticsLlmBaseUrl: string;
   domoticsLlmModel: string;
   domoticsAgentEnabled: boolean;
@@ -109,7 +109,7 @@ export const DEFAULT_CONNECTIONS_VALUES: DashboardConnectionsValues = {
   arloAppUrl: "https://my.arlo.com",
 
   domoticsLlmBaseUrl: "",
-  domoticsLlmModel: "qwen4",
+  domoticsLlmModel: "muse-glimmer-1.5",
   domoticsAgentEnabled: true,
   domoticsAgentCron: "*/20 * * * *",
 

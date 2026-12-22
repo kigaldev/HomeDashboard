@@ -598,7 +598,7 @@ export function DashboardClient({
           </div>
         </div>
 
-        {/* 🃏 Tarjeta 6: Domótica (Ferroli Connect, Alarma Verisure/Arlo & Agente Local Qwen 4) */}
+        {/* 🃏 Tarjeta 6: Domótica (Ferroli Connect, Alarma Verisure/Arlo & Agente Local Muse Glimmer 1.5) */}
         <div className="deck-slide">
           <div className="deck-card">
             {shouldRenderSlide(5) ? (

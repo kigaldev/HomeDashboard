@@ -208,21 +208,21 @@ function setupCron() {
     { timezone: "Europe/Madrid" },
   );
 
-  // Agente Domótico Local (Qwen 4 en Mini PC): evaluación autónoma con autorización HITL
+  // Agente Domótico Local (Muse Glimmer 1.5 en Mini PC): evaluación autónoma con autorización HITL
   const domoticsCron = process.env.DOMOTICS_AGENT_CRON || "*/20 * * * *";
   if (process.env.DOMOTICS_AGENT_ENABLED !== "false") {
-    console.log(`[worker] Agente Domótico Qwen 4 programado: ${domoticsCron}`);
+    console.log(`[worker] Agente Domótico Muse Glimmer 1.5 programado: ${domoticsCron}`);
     cron.schedule(
       domoticsCron,
       async () => {
         try {
           const res = await runQwenDomoticsEvaluation({ trigger: "cron" });
           if (res.createdProposal) {
-            console.log(`[worker] [Qwen4] Nueva propuesta #${res.createdProposal.id}: ${res.createdProposal.title}`);
+            console.log(`[worker] [MuseGlimmer1.5] Nueva propuesta #${res.createdProposal.id}: ${res.createdProposal.title}`);
             await notifyNewDomoticProposal(res.createdProposal);
           }
         } catch (err) {
-          console.error("[worker] Error en evaluación domótica Qwen 4:", err);
+          console.error("[worker] Error en evaluación domótica Muse Glimmer 1.5:", err);
         }
       },
       { timezone: "Europe/Madrid" },

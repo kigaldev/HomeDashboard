@@ -212,7 +212,7 @@ export async function saveConnectionsConfig(patch: ConnectionsPatchInput): Promi
           if (k === "haUrl") {
             cleaned = validateUrlProtocol(cleaned, "URL de Home Assistant", ["http:", "https:"]);
           } else if (k === "domoticsLlmBaseUrl") {
-            cleaned = validateUrlProtocol(cleaned, "URL de IA Local Qwen 4", ["http:", "https:"]);
+            cleaned = validateUrlProtocol(cleaned, "URL de IA Local Muse Glimmer 1.5", ["http:", "https:"]);
           } else if (k === "arloAppUrl") {
             cleaned = validateUrlProtocol(cleaned, "URL de Arlo Live", ["https:"]);
           } else if (k === "verisureAppUrl") {
